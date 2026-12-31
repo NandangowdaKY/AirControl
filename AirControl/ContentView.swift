@@ -29,15 +29,7 @@ struct ContentView: View {
         case .gestureControl:
             GestureControlView(coordinator: coordinator)
         case .voiceControl:
-            PhasePlaceholderView(
-                section: .voiceControl,
-                targetPhase: "Phase 3 – Voice Recognition & Control",
-                plannedItems: [
-                    "Built-in microphone capture & Apple Speech recognition",
-                    "Allow-listed command vocabulary (open apps, volume, scroll, screenshots)",
-                    "Live transcription status & safe handling of unclear phrases"
-                ]
-            )
+            VoiceControlView(coordinator: coordinator)
         case .commandCentre:
             PhasePlaceholderView(
                 section: .commandCentre,

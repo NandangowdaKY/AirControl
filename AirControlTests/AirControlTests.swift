@@ -62,6 +62,21 @@ final class MockCameraService: CameraServiceProtocol {
 }
 
 @MainActor
+final class MockSpeechService: SpeechServiceProtocol {
+    private(set) var isListening = false
+    private(set) var usingOnDeviceRecognition = true
+    func setHandlers(
+        onTranscript: (@MainActor (SpeechTranscriptUpdate) -> Void)?,
+        onAudioLevel: (@MainActor (Float) -> Void)?,
+        onError: (@MainActor (String) -> Void)?
+    ) {}
+    func start(preferOnDevice: Bool) async throws { isListening = true }
+    func restartRecognitionSegment() {}
+    func pause() { isListening = false }
+    func stop() { isListening = false }
+}
+
+@MainActor
 struct AirControlPhase1Tests {
 
     private func makeIsolatedSettings() -> (UserSettings, UserDefaults, String) {
@@ -80,7 +95,8 @@ struct AirControlPhase1Tests {
         let coordinator = AirControlCoordinator(
             settings: settings,
             permissions: MockPermissionManager(),
-            cameraService: MockCameraService()
+            cameraService: MockCameraService(),
+            speechService: MockSpeechService()
         )
 
         #expect(coordinator.state == .idle)
@@ -112,7 +128,8 @@ struct AirControlPhase1Tests {
         let coordinator = AirControlCoordinator(
             settings: settings,
             permissions: permissions,
-            cameraService: MockCameraService()
+            cameraService: MockCameraService(),
+            speechService: MockSpeechService()
         )
 
         await coordinator.start()
@@ -128,7 +145,8 @@ struct AirControlPhase1Tests {
         let coordinator = AirControlCoordinator(
             settings: settings,
             permissions: MockPermissionManager(),
-            cameraService: MockCameraService()
+            cameraService: MockCameraService(),
+            speechService: MockSpeechService()
         )
 
         await coordinator.start()
@@ -148,16 +166,22 @@ struct AirControlPhase1Tests {
         settings.pointerSpeed = 1.75
         settings.actionCooldownMs = 500
         settings.appearance = .dark
+        settings.requireWakeWord = false
+        settings.wakeWord = "jarvis"
 
         let reloaded = UserSettings(defaults: defaults)
         #expect(reloaded.pointerSpeed == 1.75)
         #expect(reloaded.actionCooldownMs == 500)
         #expect(reloaded.appearance == .dark)
+        #expect(reloaded.requireWakeWord == false)
+        #expect(reloaded.wakeWord == "jarvis")
 
         reloaded.resetToDefaults()
         #expect(reloaded.pointerSpeed == 1.0)
         #expect(reloaded.actionCooldownMs == 350)
         #expect(reloaded.appearance == .system)
+        #expect(reloaded.requireWakeWord == true)
+        #expect(reloaded.wakeWord == "nexus")
     }
 
     @Test("CommandEngine enforces confidence, cooldown, allow-list, and sensitive confirmation")
@@ -202,7 +226,6 @@ struct AirControlPhase2GestureTests {
 
     @Test("CalibrationMapper converts mirrored Vision bottom-left to screen top-left and clamps edges")
     func calibrationCoordinateMapping() {
-        // Vision bottom-right (1, 0) mirrored becomes display top-left? No: x = 1-1 = 0, y = 1-0 = 1 (bottom-left)
         let mirroredPoint = CalibrationMapper.visionToDisplayNormalized(
             visionPoint: CGPoint(x: 0.2, y: 0.8),
             mirrored: true
@@ -219,7 +242,6 @@ struct AirControlPhase2GestureTests {
         #expect(abs(topRight.x - 1.0) < 0.0001)
         #expect(abs(topRight.y - 0.0) < 0.0001)
 
-        // Out-of-bounds clamps safely to [0, 1]
         let clamped = CalibrationMapper.mapToCalibratedScreenNormalized(
             displayPoint: CGPoint(x: 0.99, y: 0.01),
             region: region,
@@ -235,11 +257,9 @@ struct AirControlPhase2GestureTests {
         let p0 = smoother.smooth(CGPoint(x: 0.5, y: 0.5))
         #expect(p0 == CGPoint(x: 0.5, y: 0.5))
 
-        // Tiny jitter within deadzone should be ignored
         let pJitter = smoother.smooth(CGPoint(x: 0.503, y: 0.502))
         #expect(pJitter == CGPoint(x: 0.5, y: 0.5))
 
-        // Larger jump moves halfway with alpha = 0.5
         let pMoved = smoother.smooth(CGPoint(x: 0.7, y: 0.5))
         #expect(abs(pMoved.x - 0.6) < 0.0001)
         #expect(abs(pMoved.y - 0.5) < 0.0001)
@@ -274,23 +294,19 @@ struct AirControlPhase2GestureTests {
             )
         }
 
-        // Frame 1: pinch begins -> holding, no click yet
         let out1 = classifier.process(features: makePinchFrame(at: t0, dist: 0.02), config: config)
         #expect(out1.poseState == .pinchHolding)
         #expect(out1.events.isEmpty)
 
-        // Frame 2: held past 150ms -> fires exactly 1 pinchClick
         let out2 = classifier.process(features: makePinchFrame(at: t0.addingTimeInterval(0.20), dist: 0.02), config: config)
         #expect(out2.poseState == .pinchClick)
         #expect(out2.events.count == 1)
         #expect(out2.events.first?.type == .pinchClick)
 
-        // Frame 3: still pinched -> latched, must NOT repeat click
         let out3 = classifier.process(features: makePinchFrame(at: t0.addingTimeInterval(0.35), dist: 0.02), config: config)
         #expect(out3.poseState == .pinchClick)
         #expect(out3.events.isEmpty)
 
-        // Frame 4: fingers open -> resets latch back to pointer mode
         let out4 = classifier.process(features: makePinchFrame(at: t0.addingTimeInterval(0.50), dist: 0.15), config: config)
         #expect(out4.poseState == .pointer)
     }
@@ -339,5 +355,327 @@ struct AirControlPhase2GestureTests {
         let out2 = classifier.process(features: frame2, config: config)
         #expect(out2.poseState == .rightClick)
         #expect(out2.events.first?.type == .rightClick)
+    }
+}
+
+@MainActor
+struct AirControlPhase3VoiceTests {
+
+    private func makeIsolatedSettings() -> (UserSettings, UserDefaults, String) {
+        let suiteName = "com.nandan.AirControl.voiceTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        let settings = UserSettings(defaults: defaults)
+        return (settings, defaults, suiteName)
+    }
+
+    @Test("VoiceCommandParser deduplicates rolling partial transcripts so a command fires once")
+    func rollingTranscriptDeduplication() {
+        var parser = VoiceCommandParser()
+        let t0 = Date(timeIntervalSince1970: 4_000)
+
+        let p1 = parser.consume(update: SpeechTranscriptUpdate(transcript: "Open", isFinal: false, confidence: 0.9, timestamp: t0))
+        #expect(p1 == .noNewInput)
+
+        let p2 = parser.consume(
+            update: SpeechTranscriptUpdate(transcript: "Open Safari", isFinal: false, confidence: 0.92, timestamp: t0.addingTimeInterval(0.2)),
+            resolveInstalledApp: { $0 == "safari" ? "Safari" : nil }
+        )
+        if case .matched(let cmd) = p2 {
+            #expect(cmd.phrase == "open app Safari")
+        } else {
+            Issue.record("Expected open app Safari match")
+        }
+
+        let p3 = parser.consume(update: SpeechTranscriptUpdate(transcript: "Open Safari", isFinal: true, confidence: 0.95, timestamp: t0.addingTimeInterval(0.4)))
+        #expect(p3 == .noNewInput)
+    }
+
+    @Test("VoiceCommandParser extracts search queries only once finalized")
+    func searchQueryParsing() {
+        var parser = VoiceCommandParser()
+        let t0 = Date(timeIntervalSince1970: 4_100)
+
+        let partial = parser.consume(update: SpeechTranscriptUpdate(transcript: "Search SwiftUI", isFinal: false, confidence: 0.9, timestamp: t0))
+        #expect(partial == .waitingForQuery)
+
+        let finalResult = parser.consume(update: SpeechTranscriptUpdate(transcript: "Search SwiftUI tutorials", isFinal: true, confidence: 0.93, timestamp: t0.addingTimeInterval(0.5)))
+        if case .matched(let cmd) = finalResult {
+            #expect(cmd.phrase == "search swiftui tutorials")
+        } else {
+            Issue.record("Expected search command on final transcript")
+        }
+    }
+
+    @Test("VoiceCommandParser safely flags unclear conversational speech without matching")
+    func unclearSpeechHandledSafely() {
+        var parser = VoiceCommandParser()
+        let result = parser.consume(
+            update: SpeechTranscriptUpdate(
+                transcript: "Hey what is the weather like today",
+                isFinal: true,
+                confidence: 0.95,
+                timestamp: Date()
+            )
+        )
+        #expect(result == .unclear(rawPhrase: "hey what is the weather like today"))
+    }
+
+    @Test("CommandEngine maps Phase 3 allow-listed voice actions cleanly")
+    func phase3CommandEngineMapping() {
+        let (settings, defaults, suiteName) = makeIsolatedSettings()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        settings.actionCooldownMs = 100
+
+        let engine = CommandEngine()
+        var t = Date(timeIntervalSince1970: 5_000)
+
+        let cases: [(String, MacAction)] = [
+            ("open app Notes", .openApplication(name: "Notes")),
+            ("close app WhatsApp", .closeApplication(name: "WhatsApp")),
+            ("volume up", .adjustVolume(delta: 10)),
+            ("mute", .setMute(true)),
+            ("take screenshot", .takeScreenshot),
+            ("search swift macos", .webSearch(query: "swift macos"))
+        ]
+
+        for (phrase, expected) in cases {
+            t = t.addingTimeInterval(0.25)
+            let decision = engine.evaluate(
+                voiceCommand: VoiceCommand(phrase: phrase, confidence: 0.95, timestamp: t),
+                systemState: .active,
+                settings: settings
+            )
+            if case .approved(let req) = decision {
+                #expect(req.action == expected)
+            } else {
+                Issue.record("Expected \(phrase) to map to \(expected)")
+            }
+        }
+    }
+
+    @Test("VoiceEngine activates, processes transcripts, and deactivates cleanly")
+    func voiceEngineLifecycle() {
+        let engine = VoiceEngine()
+        #expect(!engine.isActive)
+
+        engine.activate(usingOnDevice: true, requireWakeWord: true, wakeWord: "nexus")
+        #expect(engine.isActive)
+        #expect(engine.latestSnapshot.status == .listening)
+
+        let result = engine.processTranscript(
+            SpeechTranscriptUpdate(transcript: "Nexus, scroll down", isFinal: false, confidence: 0.96, timestamp: Date()),
+            requireWakeWord: true,
+            wakeWord: "nexus"
+        )
+        if case .matched(let cmd) = result {
+            #expect(cmd.phrase == "scroll down")
+        } else {
+            Issue.record("Expected 'Nexus, scroll down' to match")
+        }
+
+        engine.deactivate()
+        #expect(!engine.isActive)
+        #expect(engine.latestSnapshot.status == .standby)
+    }
+
+    @Test("VoiceCommandParser matches in-app AirControl navigation and pause/stop commands")
+    func inAppAirControlVoiceNavigation() {
+        var parser = VoiceCommandParser()
+        let t0 = Date(timeIntervalSince1970: 6_000)
+
+        let nav = parser.consume(update: SpeechTranscriptUpdate(transcript: "Open Gesture Control", isFinal: false, confidence: 0.95, timestamp: t0))
+        if case .matched(let cmd) = nav {
+            #expect(cmd.phrase == "aircontrol section gesture control")
+        } else {
+            Issue.record("Expected in-app Gesture Control navigation match")
+        }
+
+        parser.reset()
+        let pauseCmd = parser.consume(update: SpeechTranscriptUpdate(transcript: "Pause control", isFinal: false, confidence: 0.95, timestamp: t0))
+        if case .matched(let cmd) = pauseCmd {
+            #expect(cmd.phrase == "pause control")
+        } else {
+            Issue.record("Expected pause control match")
+        }
+    }
+
+    @Test("VoiceCommandParser dynamically matches any installed Mac app via resolver")
+    func dynamicInstalledAppMatching() {
+        var parser = VoiceCommandParser()
+        let t0 = Date(timeIntervalSince1970: 6_100)
+
+        let result = parser.consume(
+            update: SpeechTranscriptUpdate(transcript: "Open Visual Studio Code", isFinal: false, confidence: 0.94, timestamp: t0),
+            resolveInstalledApp: { $0 == "visual studio code" ? "Visual Studio Code" : nil }
+        )
+        if case .matched(let cmd) = result {
+            #expect(cmd.phrase == "open app Visual Studio Code")
+        } else {
+            Issue.record("Expected dynamic app match for Visual Studio Code")
+        }
+    }
+
+    @Test("Saying 'open setting' opens AirControl Settings while 'open system settings' opens macOS System Settings")
+    func singularOpenSettingRoutesToAirControl() {
+        var parser = VoiceCommandParser()
+        let t0 = Date(timeIntervalSince1970: 7_000)
+
+        let r1 = parser.consume(update: SpeechTranscriptUpdate(transcript: "Open setting", isFinal: false, confidence: 0.95, timestamp: t0))
+        if case .matched(let cmd) = r1 {
+            #expect(cmd.phrase == "aircontrol section setting")
+        } else {
+            Issue.record("Expected 'open setting' to route to AirControl Settings")
+        }
+
+        parser.reset()
+        let r2 = parser.consume(update: SpeechTranscriptUpdate(transcript: "Open system settings", isFinal: false, confidence: 0.95, timestamp: t0))
+        if case .matched(let cmd) = r2 {
+            #expect(cmd.phrase == "open app System Settings")
+        } else {
+            Issue.record("Expected 'open system settings' to route to macOS System Settings")
+        }
+    }
+
+    @Test("CommandEngine maps universal cross-app voice commands cleanly")
+    func crossAppVoiceCommands() {
+        let (settings, defaults, suiteName) = makeIsolatedSettings()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        settings.actionCooldownMs = 50
+
+        let engine = CommandEngine()
+        var t = Date(timeIntervalSince1970: 8_000)
+        let checks: [(String, MacAction)] = [
+            ("press enter", .pressEnter),
+            ("escape", .pressEscape),
+            ("copy", .copySelection),
+            ("paste", .pasteClipboard),
+            ("switch app", .switchApp),
+            ("go back to previous app", .returnToPreviousApp),
+            ("go back to aircontrol", .showAirControl)
+        ]
+
+        for (phrase, expected) in checks {
+            t = t.addingTimeInterval(0.2)
+            let decision = engine.evaluate(
+                voiceCommand: VoiceCommand(phrase: phrase, confidence: 0.95, timestamp: t),
+                systemState: .active,
+                settings: settings
+            )
+            if case .approved(let req) = decision {
+                #expect(req.action == expected)
+            } else {
+                Issue.record("Expected \(phrase) to map to \(expected)")
+            }
+        }
+    }
+
+    @Test("Wake word 'nexus' gates commands so speech without 'nexus' is ignored")
+    func nexusWakeWordGating() {
+        var parser = VoiceCommandParser()
+        let t0 = Date(timeIntervalSince1970: 9_000)
+
+        // Without "nexus", "Open YouTube" must NOT trigger
+        let ignored = parser.consume(
+            update: SpeechTranscriptUpdate(transcript: "Open YouTube", isFinal: true, confidence: 0.96, timestamp: t0),
+            requireWakeWord: true,
+            wakeWord: "nexus",
+            resolveInstalledApp: { $0 == "youtube" ? "YouTube" : nil }
+        )
+        #expect(ignored == .noNewInput)
+
+        // With "nexus", "Nexus, open YouTube" MUST trigger
+        parser.reset()
+        let matched = parser.consume(
+            update: SpeechTranscriptUpdate(transcript: "Nexus, open YouTube", isFinal: false, confidence: 0.96, timestamp: t0.addingTimeInterval(1.0)),
+            requireWakeWord: true,
+            wakeWord: "nexus",
+            resolveInstalledApp: { $0 == "youtube" ? "YouTube" : nil }
+        )
+        if case .matched(let cmd) = matched {
+            #expect(cmd.phrase == "open app YouTube")
+        } else {
+            Issue.record("Expected 'Nexus, open YouTube' to match")
+        }
+    }
+
+    @Test("Wake word 'nexus' supports closing any app")
+    func nexusCloseAnyApp() {
+        var parser = VoiceCommandParser()
+        let t0 = Date(timeIntervalSince1970: 9_200)
+
+        let result = parser.consume(
+            update: SpeechTranscriptUpdate(transcript: "Nexus, close WhatsApp", isFinal: false, confidence: 0.95, timestamp: t0),
+            requireWakeWord: true,
+            wakeWord: "nexus",
+            resolveInstalledApp: { $0 == "whatsapp" ? "WhatsApp" : nil }
+        )
+        if case .matched(let cmd) = result {
+            #expect(cmd.phrase == "close app WhatsApp")
+        } else {
+            Issue.record("Expected 'Nexus, close WhatsApp' to match 'close app WhatsApp'")
+        }
+    }
+
+    @Test("'Nexus, go back to Air Control' and 'previous app' are not hijacked by 'go back'")
+    func goBackToAirControlAndPreviousApp() {
+        var parser = VoiceCommandParser()
+        let t0 = Date(timeIntervalSince1970: 9_400)
+
+        // Partial "Nexus go back" should wait instead of firing early
+        let partial = parser.consume(
+            update: SpeechTranscriptUpdate(transcript: "Nexus go back", isFinal: false, confidence: 0.95, timestamp: t0),
+            requireWakeWord: true,
+            wakeWord: "nexus"
+        )
+        #expect(partial == .waitingForQuery)
+
+        // Completing "Nexus go back to Air Control" matches return to AirControl
+        let full = parser.consume(
+            update: SpeechTranscriptUpdate(transcript: "Nexus go back to Air Control", isFinal: false, confidence: 0.95, timestamp: t0.addingTimeInterval(0.3)),
+            requireWakeWord: true,
+            wakeWord: "nexus"
+        )
+        if case .matched(let cmd) = full {
+            #expect(cmd.phrase == "go back to air control")
+        } else {
+            Issue.record("Expected 'Nexus go back to Air Control' to match")
+        }
+
+        // "Nexus go back to previous app" matches previous app
+        parser.reset()
+        let prev = parser.consume(
+            update: SpeechTranscriptUpdate(transcript: "Nexus, go back to previous app", isFinal: false, confidence: 0.95, timestamp: t0.addingTimeInterval(1.0)),
+            requireWakeWord: true,
+            wakeWord: "nexus"
+        )
+        if case .matched(let cmd) = prev {
+            #expect(cmd.phrase == "go back to previous app")
+        } else {
+            Issue.record("Expected 'Nexus, go back to previous app' to match")
+        }
+    }
+
+    @Test("Nexus activation bar state transitions cleanly across listening, executed, and hidden")
+    func nexusBarStateTransitions() {
+        let barState = NexusBarState()
+        #expect(!barState.isVisible)
+        #expect(barState.phase == .hidden)
+
+        barState.showListening(wakeWord: "nexus", partialCommand: "")
+        #expect(barState.isVisible)
+        #expect(barState.phase == .listening)
+        #expect(barState.wakeWord == "Nexus")
+        #expect(barState.displayText == "Listening…")
+
+        barState.showListening(wakeWord: "nexus", partialCommand: "open YouTube")
+        #expect(barState.displayText == "open YouTube")
+
+        barState.showExecuted(actionName: "Open YouTube")
+        #expect(barState.phase == .executed)
+        #expect(barState.displayText == "Open YouTube")
+
+        barState.hide()
+        #expect(!barState.isVisible)
+        #expect(barState.phase == .hidden)
     }
 }

@@ -23,6 +23,10 @@ final class UserSettings {
         static let calibrationPadding = "aircontrol.calibrationPadding"
         static let smoothingFactor = "aircontrol.smoothingFactor"
         static let pinchThreshold = "aircontrol.pinchThreshold"
+        static let voiceControlEnabled = "aircontrol.voiceControlEnabled"
+        static let voiceAudioFeedback = "aircontrol.voiceAudioFeedback"
+        static let requireWakeWord = "aircontrol.requireWakeWord"
+        static let wakeWord = "aircontrol.wakeWord"
     }
 
     private let defaults: UserDefaults
@@ -71,7 +75,6 @@ final class UserSettings {
         didSet { defaults.set(preferOnDeviceSpeech, forKey: Keys.preferOnDeviceSpeech) }
     }
 
-    // Phase 2 Gesture & Calibration Controls
     var cursorControlEnabled: Bool {
         didSet { defaults.set(cursorControlEnabled, forKey: Keys.cursorControlEnabled) }
     }
@@ -84,19 +87,33 @@ final class UserSettings {
         didSet { defaults.set(mirrorCamera, forKey: Keys.mirrorCamera) }
     }
 
-    /// Margin inset around camera frame (0.05...0.35). Higher values mean smaller hand movements reach screen edges.
     var calibrationPadding: Double {
         didSet { defaults.set(calibrationPadding, forKey: Keys.calibrationPadding) }
     }
 
-    /// Exponential moving average alpha (0.15 = very smooth, 0.85 = very responsive).
     var smoothingFactor: Double {
         didSet { defaults.set(smoothingFactor, forKey: Keys.smoothingFactor) }
     }
 
-    /// Normalized thumb-to-finger pinch distance threshold (0.03...0.10).
     var pinchThreshold: Double {
         didSet { defaults.set(pinchThreshold, forKey: Keys.pinchThreshold) }
+    }
+
+    // Phase 3 Voice Controls
+    var voiceControlEnabled: Bool {
+        didSet { defaults.set(voiceControlEnabled, forKey: Keys.voiceControlEnabled) }
+    }
+
+    var voiceAudioFeedback: Bool {
+        didSet { defaults.set(voiceAudioFeedback, forKey: Keys.voiceAudioFeedback) }
+    }
+
+    var requireWakeWord: Bool {
+        didSet { defaults.set(requireWakeWord, forKey: Keys.requireWakeWord) }
+    }
+
+    var wakeWord: String {
+        didSet { defaults.set(wakeWord, forKey: Keys.wakeWord) }
     }
 
     var calibrationRegion: CalibrationRegion {
@@ -132,7 +149,7 @@ final class UserSettings {
         self.gestureSensitivity = defaults.object(forKey: Keys.gestureSensitivity) as? Double ?? 0.75
         self.scrollSpeed = defaults.object(forKey: Keys.scrollSpeed) as? Double ?? 1.0
         self.minimumConfidence = defaults.object(forKey: Keys.minimumConfidence) as? Double ?? 0.45
-        self.gestureHoldDurationMs = defaults.object(forKey: Keys.gestureHoldDurationMs) as? Int ?? 160
+        self.gestureHoldDurationMs = defaults.object(forKey: Keys.gestureHoldDurationMs) as? Int ?? 40
         self.actionCooldownMs = defaults.object(forKey: Keys.actionCooldownMs) as? Int ?? 350
         self.requireConfirmationForSensitive = defaults.object(forKey: Keys.requireConfirmationForSensitive) as? Bool ?? true
         self.showActiveIndicators = defaults.object(forKey: Keys.showActiveIndicators) as? Bool ?? true
@@ -142,8 +159,13 @@ final class UserSettings {
         self.showLandmarkOverlay = defaults.object(forKey: Keys.showLandmarkOverlay) as? Bool ?? true
         self.mirrorCamera = defaults.object(forKey: Keys.mirrorCamera) as? Bool ?? true
         self.calibrationPadding = defaults.object(forKey: Keys.calibrationPadding) as? Double ?? 0.18
-        self.smoothingFactor = defaults.object(forKey: Keys.smoothingFactor) as? Double ?? 0.35
-        self.pinchThreshold = defaults.object(forKey: Keys.pinchThreshold) as? Double ?? 0.058
+        self.smoothingFactor = defaults.object(forKey: Keys.smoothingFactor) as? Double ?? 0.45
+        self.pinchThreshold = defaults.object(forKey: Keys.pinchThreshold) as? Double ?? 0.060
+
+        self.voiceControlEnabled = defaults.object(forKey: Keys.voiceControlEnabled) as? Bool ?? true
+        self.voiceAudioFeedback = defaults.object(forKey: Keys.voiceAudioFeedback) as? Bool ?? true
+        self.requireWakeWord = defaults.object(forKey: Keys.requireWakeWord) as? Bool ?? true
+        self.wakeWord = defaults.string(forKey: Keys.wakeWord) ?? "nexus"
     }
 
     func resetToDefaults() {
@@ -153,7 +175,7 @@ final class UserSettings {
         gestureSensitivity = 0.75
         scrollSpeed = 1.0
         minimumConfidence = 0.45
-        gestureHoldDurationMs = 160
+        gestureHoldDurationMs = 40
         actionCooldownMs = 350
         requireConfirmationForSensitive = true
         showActiveIndicators = true
@@ -162,7 +184,11 @@ final class UserSettings {
         showLandmarkOverlay = true
         mirrorCamera = true
         calibrationPadding = 0.18
-        smoothingFactor = 0.35
-        pinchThreshold = 0.058
+        smoothingFactor = 0.45
+        pinchThreshold = 0.060
+        voiceControlEnabled = true
+        voiceAudioFeedback = true
+        requireWakeWord = true
+        wakeWord = "nexus"
     }
 }

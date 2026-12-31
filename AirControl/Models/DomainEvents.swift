@@ -53,8 +53,29 @@ enum MacAction: Equatable, Sendable {
     case doubleClick
     case rightClick
     case scroll(deltaY: Double)
+    case lineScroll(lines: Int)
     case openApplication(name: String)
+    case closeApplication(name: String)
+    case navigateAppSection(AppSection)
+    case showAirControl
+    case returnToPreviousApp
+    case pauseControl
+    case stopControl
     case adjustVolume(delta: Int)
+    case setMute(Bool)
+    case navigateBack
+    case navigateForward
+    case pressEnter
+    case pressEscape
+    case copySelection
+    case pasteClipboard
+    case undoAction
+    case selectAll
+    case closeWindow
+    case minimizeWindow
+    case switchApp
+    case takeScreenshot
+    case webSearch(query: String)
     case switchWindow
     case deleteItem
 
@@ -65,8 +86,29 @@ enum MacAction: Equatable, Sendable {
         case .doubleClick: return "Double Click"
         case .rightClick: return "Right Click"
         case .scroll(let deltaY): return deltaY >= 0 ? "Scroll Up" : "Scroll Down"
+        case .lineScroll(let lines): return lines >= 0 ? "Scroll Up" : "Scroll Down"
         case .openApplication(let name): return "Open \(name)"
+        case .closeApplication(let name): return "Close \(name)"
+        case .navigateAppSection(let section): return "AirControl → \(section.rawValue)"
+        case .showAirControl: return "Show AirControl"
+        case .returnToPreviousApp: return "Previous App"
+        case .pauseControl: return "Pause AirControl"
+        case .stopControl: return "Stop AirControl"
         case .adjustVolume(let delta): return delta >= 0 ? "Increase Volume" : "Decrease Volume"
+        case .setMute(let muted): return muted ? "Mute Volume" : "Unmute Volume"
+        case .navigateBack: return "Navigate Back"
+        case .navigateForward: return "Navigate Forward"
+        case .pressEnter: return "Press Enter"
+        case .pressEscape: return "Press Escape"
+        case .copySelection: return "Copy"
+        case .pasteClipboard: return "Paste"
+        case .undoAction: return "Undo"
+        case .selectAll: return "Select All"
+        case .closeWindow: return "Close Window"
+        case .minimizeWindow: return "Minimize Window"
+        case .switchApp: return "Switch App"
+        case .takeScreenshot: return "Take Screenshot"
+        case .webSearch(let query): return "Search \"\(query)\""
         case .switchWindow: return "Switch Window"
         case .deleteItem: return "Delete Item"
         }
