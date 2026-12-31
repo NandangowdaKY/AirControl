@@ -5,16 +5,20 @@ struct ContentView: View {
 
     var body: some View {
         NavigationSplitView {
-            List(AppSection.allCases, selection: $coordinator.selectedSection) { section in
-                Label(section.rawValue, systemImage: section.symbolName)
-                    .tag(section)
+            List(selection: $coordinator.selectedSection) {
+                Section("AirControl") {
+                    ForEach(AppSection.allCases) { section in
+                        Label(section.rawValue, systemImage: section.symbolName)
+                            .tag(section)
+                    }
+                }
             }
             .listStyle(.sidebar)
             .navigationSplitViewColumnWidth(min: 200, ideal: 220, max: 260)
         } detail: {
             detailView(for: coordinator.selectedSection)
         }
-        .frame(minWidth: 920, minHeight: 620)
+        .frame(minWidth: 980, minHeight: 660)
     }
 
     @ViewBuilder
@@ -23,16 +27,7 @@ struct ContentView: View {
         case .dashboard:
             DashboardView(coordinator: coordinator)
         case .gestureControl:
-            PhasePlaceholderView(
-                section: .gestureControl,
-                targetPhase: "Phase 2 – Hand Gesture Recognition",
-                plannedItems: [
-                    "Live built-in webcam preview (AVFoundation)",
-                    "Vision hand-pose landmark detection & debug overlay",
-                    "Smoothed index-finger cursor mapping & screen calibration",
-                    "Deliberate pinch-to-click, right-click, and scrolling gestures"
-                ]
-            )
+            GestureControlView(coordinator: coordinator)
         case .voiceControl:
             PhasePlaceholderView(
                 section: .voiceControl,

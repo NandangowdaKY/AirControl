@@ -17,6 +17,12 @@ final class UserSettings {
         static let requireConfirmationForSensitive = "aircontrol.requireConfirmationForSensitive"
         static let showActiveIndicators = "aircontrol.showActiveIndicators"
         static let preferOnDeviceSpeech = "aircontrol.preferOnDeviceSpeech"
+        static let cursorControlEnabled = "aircontrol.cursorControlEnabled"
+        static let showLandmarkOverlay = "aircontrol.showLandmarkOverlay"
+        static let mirrorCamera = "aircontrol.mirrorCamera"
+        static let calibrationPadding = "aircontrol.calibrationPadding"
+        static let smoothingFactor = "aircontrol.smoothingFactor"
+        static let pinchThreshold = "aircontrol.pinchThreshold"
     }
 
     private let defaults: UserDefaults
@@ -65,6 +71,38 @@ final class UserSettings {
         didSet { defaults.set(preferOnDeviceSpeech, forKey: Keys.preferOnDeviceSpeech) }
     }
 
+    // Phase 2 Gesture & Calibration Controls
+    var cursorControlEnabled: Bool {
+        didSet { defaults.set(cursorControlEnabled, forKey: Keys.cursorControlEnabled) }
+    }
+
+    var showLandmarkOverlay: Bool {
+        didSet { defaults.set(showLandmarkOverlay, forKey: Keys.showLandmarkOverlay) }
+    }
+
+    var mirrorCamera: Bool {
+        didSet { defaults.set(mirrorCamera, forKey: Keys.mirrorCamera) }
+    }
+
+    /// Margin inset around camera frame (0.05...0.35). Higher values mean smaller hand movements reach screen edges.
+    var calibrationPadding: Double {
+        didSet { defaults.set(calibrationPadding, forKey: Keys.calibrationPadding) }
+    }
+
+    /// Exponential moving average alpha (0.15 = very smooth, 0.85 = very responsive).
+    var smoothingFactor: Double {
+        didSet { defaults.set(smoothingFactor, forKey: Keys.smoothingFactor) }
+    }
+
+    /// Normalized thumb-to-finger pinch distance threshold (0.03...0.10).
+    var pinchThreshold: Double {
+        didSet { defaults.set(pinchThreshold, forKey: Keys.pinchThreshold) }
+    }
+
+    var calibrationRegion: CalibrationRegion {
+        CalibrationRegion(padding: calibrationPadding)
+    }
+
     var preferredColorScheme: ColorScheme? {
         switch appearance {
         case .system: return nil
@@ -93,12 +131,19 @@ final class UserSettings {
         self.pointerSpeed = defaults.object(forKey: Keys.pointerSpeed) as? Double ?? 1.0
         self.gestureSensitivity = defaults.object(forKey: Keys.gestureSensitivity) as? Double ?? 0.75
         self.scrollSpeed = defaults.object(forKey: Keys.scrollSpeed) as? Double ?? 1.0
-        self.minimumConfidence = defaults.object(forKey: Keys.minimumConfidence) as? Double ?? 0.75
-        self.gestureHoldDurationMs = defaults.object(forKey: Keys.gestureHoldDurationMs) as? Int ?? 180
+        self.minimumConfidence = defaults.object(forKey: Keys.minimumConfidence) as? Double ?? 0.45
+        self.gestureHoldDurationMs = defaults.object(forKey: Keys.gestureHoldDurationMs) as? Int ?? 160
         self.actionCooldownMs = defaults.object(forKey: Keys.actionCooldownMs) as? Int ?? 350
         self.requireConfirmationForSensitive = defaults.object(forKey: Keys.requireConfirmationForSensitive) as? Bool ?? true
         self.showActiveIndicators = defaults.object(forKey: Keys.showActiveIndicators) as? Bool ?? true
         self.preferOnDeviceSpeech = defaults.object(forKey: Keys.preferOnDeviceSpeech) as? Bool ?? true
+
+        self.cursorControlEnabled = defaults.object(forKey: Keys.cursorControlEnabled) as? Bool ?? true
+        self.showLandmarkOverlay = defaults.object(forKey: Keys.showLandmarkOverlay) as? Bool ?? true
+        self.mirrorCamera = defaults.object(forKey: Keys.mirrorCamera) as? Bool ?? true
+        self.calibrationPadding = defaults.object(forKey: Keys.calibrationPadding) as? Double ?? 0.18
+        self.smoothingFactor = defaults.object(forKey: Keys.smoothingFactor) as? Double ?? 0.35
+        self.pinchThreshold = defaults.object(forKey: Keys.pinchThreshold) as? Double ?? 0.058
     }
 
     func resetToDefaults() {
@@ -107,11 +152,17 @@ final class UserSettings {
         pointerSpeed = 1.0
         gestureSensitivity = 0.75
         scrollSpeed = 1.0
-        minimumConfidence = 0.75
-        gestureHoldDurationMs = 180
+        minimumConfidence = 0.45
+        gestureHoldDurationMs = 160
         actionCooldownMs = 350
         requireConfirmationForSensitive = true
         showActiveIndicators = true
         preferOnDeviceSpeech = true
+        cursorControlEnabled = true
+        showLandmarkOverlay = true
+        mirrorCamera = true
+        calibrationPadding = 0.18
+        smoothingFactor = 0.35
+        pinchThreshold = 0.058
     }
 }

@@ -1,4 +1,5 @@
 import Foundation
+import AVFoundation
 import Observation
 
 @MainActor
@@ -16,11 +17,15 @@ final class AirControlCoordinator {
 
     private(set) var state: SystemState = .idle
     private(set) var history: [CommandHistoryEntry] = []
+    private(set) var lastActionLabel: String = "None"
 
     var selectedSection: AppSection = .dashboard
 
     var isCameraActive: Bool { cameraService.isRunning }
     var isMicrophoneActive: Bool { speechService.isListening }
+    var previewSession: AVCaptureSession? { cameraService.previewSession }
+    var latestHandPose: HandPoseSnapshot { gestureEngine.latestSnapshot }
+    var trackingFPS: Double { gestureEngine.currentFPS }
 
     init(
         settings: UserSettings? = nil,
@@ -40,6 +45,20 @@ final class AirControlCoordinator {
         self.voiceEngine = voiceEngine ?? VoiceEngine()
         self.commandEngine = commandEngine ?? CommandEngine()
         self.actionEngine = actionEngine ?? ActionEngine(actionProvider: MacActionProvider())
+
+        wirePhase2Pipeline()
+    }
+
+    func syncGestureSettings() {
+        let config = GestureClassifierConfig(
+            pinchThreshold: settings.pinchThreshold,
+            holdDurationSeconds: Double(settings.gestureHoldDurationMs) / 1000.0,
+            pointerSpeed: settings.pointerSpeed,
+            smoothingFactor: settings.smoothingFactor,
+            calibrationRegion: settings.calibrationRegion,
+            scrollSensitivity: settings.scrollSpeed
+        )
+        gestureEngine.updateConfig(config, mirrored: settings.mirrorCamera)
     }
 
     func start() async {
@@ -52,6 +71,8 @@ final class AirControlCoordinator {
         }
 
         state = .starting
+        syncGestureSettings()
+
         do {
             if settings.activeMode.requiresCamera {
                 try await cameraService.start()
@@ -93,6 +114,7 @@ final class AirControlCoordinator {
         stopAllModules()
         commandEngine.resetCooldowns()
         state = .idle
+        lastActionLabel = "None"
         appendHistory(source: .system, summary: "Stopped control", outcome: "Idle")
     }
 
@@ -100,11 +122,72 @@ final class AirControlCoordinator {
         stopAllModules()
         commandEngine.resetCooldowns()
         state = .idle
+        lastActionLabel = "Emergency Stopped"
         appendHistory(source: .system, summary: "Emergency Stop triggered", outcome: "Halted immediately")
     }
 
     func clearHistory() {
         history.removeAll()
+    }
+
+    private func wirePhase2Pipeline() {
+        let engine = gestureEngine
+        cameraService.setFrameHandler { pixelBuffer, timestamp in
+            engine.processFrame(pixelBuffer, timestamp: timestamp)
+        }
+
+        gestureEngine.setOutputHandler { [weak self] output in
+            guard let self, self.state == .active else { return }
+            self.handleGestureEvents(output.events)
+        }
+    }
+
+    private func handleGestureEvents(_ events: [GestureEvent]) {
+        guard settings.cursorControlEnabled else { return }
+
+        for event in events {
+            let decision = commandEngine.evaluate(
+                gesture: event,
+                systemState: state,
+                settings: settings
+            )
+
+            switch decision {
+            case .approved(let request):
+                do {
+                    try actionEngine.execute(request)
+                    if case .movePointer = request.action {
+                        // Do not spam history for continuous cursor motion
+                    } else {
+                        lastActionLabel = request.action.displayName
+                        appendHistory(
+                            source: .gesture,
+                            summary: request.action.displayName,
+                            outcome: "Executed"
+                        )
+                    }
+                } catch {
+                    state = .error(message: error.localizedDescription)
+                    stopAllModules()
+                    appendHistory(
+                        source: .system,
+                        summary: request.action.displayName,
+                        outcome: "Error: \(error.localizedDescription)"
+                    )
+                    return
+                }
+
+            case .requiresConfirmation(let request):
+                appendHistory(
+                    source: .gesture,
+                    summary: request.action.displayName,
+                    outcome: "Awaiting confirmation"
+                )
+
+            case .rejected:
+                break
+            }
+        }
     }
 
     private func stopAllModules() {
