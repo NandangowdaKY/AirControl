@@ -16,9 +16,49 @@ struct ContentView: View {
             .listStyle(.sidebar)
             .navigationSplitViewColumnWidth(min: 200, ideal: 220, max: 260)
         } detail: {
-            detailView(for: coordinator.selectedSection)
+            VStack(spacing: 0) {
+                if let pending = coordinator.pendingConfirmation {
+                    pendingConfirmationBanner(pending)
+                }
+                detailView(for: coordinator.selectedSection)
+            }
         }
         .frame(minWidth: 980, minHeight: 660)
+    }
+
+    private func pendingConfirmationBanner(_ pending: PendingConfirmation) -> some View {
+        HStack(spacing: 14) {
+            Image(systemName: "exclamationmark.shield.fill")
+                .font(.title2)
+                .foregroundStyle(.orange)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Confirm Sensitive Action: \(pending.request.action.displayName)")
+                    .font(.headline)
+                Text("Click Confirm or say \"\(coordinator.settings.wakeWord.capitalized), confirm\" — or say \"\(coordinator.settings.wakeWord.capitalized), cancel\" (auto-cancels in 10s).")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Spacer()
+
+            Button("Cancel") {
+                coordinator.cancelPendingConfirmation(reason: "User clicked Cancel")
+            }
+            .buttonStyle(.bordered)
+
+            Button("Confirm") {
+                coordinator.confirmPendingAction()
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(.orange)
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 12)
+        .background(.orange.opacity(0.14))
+        .overlay(alignment: .bottom) {
+            Divider()
+        }
     }
 
     @ViewBuilder
@@ -31,15 +71,7 @@ struct ContentView: View {
         case .voiceControl:
             VoiceControlView(coordinator: coordinator)
         case .commandCentre:
-            PhasePlaceholderView(
-                section: .commandCentre,
-                targetPhase: "Phase 4 – Integrated Command Engine",
-                plannedItems: [
-                    "Unified Gesture + Voice routing through CommandEngine",
-                    "Conflict resolution, cooldowns, and confirmation prompts",
-                    "Active mode and activation-state rules"
-                ]
-            )
+            CommandCentreView(coordinator: coordinator)
         case .history:
             HistoryView(coordinator: coordinator)
         case .customisation:

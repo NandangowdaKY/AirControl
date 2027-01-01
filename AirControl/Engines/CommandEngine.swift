@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 
 enum CommandDecision: Equatable, Sendable {
     case approved(ActionRequest)
@@ -8,6 +9,10 @@ enum CommandDecision: Equatable, Sendable {
 
 @MainActor
 protocol CommandEngineProtocol: AnyObject {
+    var approvedCount: Int { get }
+    var conflictSuppressedCount: Int { get }
+    var confirmationPromptCount: Int { get }
+
     func evaluate(
         gesture: GestureEvent,
         systemState: SystemState,
@@ -23,9 +28,18 @@ protocol CommandEngineProtocol: AnyObject {
     func resetCooldowns()
 }
 
+/// Central gatekeeper enforcing active state, confidence, allow-list,
+/// cross-channel conflict resolution (Voice vs. Gesture), cooldowns, and sensitive confirmations.
 @MainActor
+@Observable
 final class CommandEngine: CommandEngineProtocol {
     private var lastDiscreteActionTime: Date?
+    private var lastVoiceActionTime: Date?
+    private var lastGestureDiscreteTime: Date?
+
+    private(set) var approvedCount: Int = 0
+    private(set) var conflictSuppressedCount: Int = 0
+    private(set) var confirmationPromptCount: Int = 0
 
     func evaluate(
         gesture: GestureEvent,
@@ -46,6 +60,7 @@ final class CommandEngine: CommandEngineProtocol {
             guard let point = gesture.normalizedPosition else {
                 return .rejected(reason: "Missing pointer coordinates.")
             }
+            // Continuous pointer tracking stays smooth even during voice commands
             return .approved(ActionRequest(action: .movePointer(point), source: .gesture, timestamp: gesture.timestamp))
         case .pinchClick:
             mappedAction = .leftClick
@@ -59,7 +74,7 @@ final class CommandEngine: CommandEngineProtocol {
             mappedAction = .scroll(deltaY: -settings.scrollSpeed)
         }
 
-        return applyCooldownAndSafety(
+        return applyConflictCooldownAndSafety(
             action: mappedAction,
             source: .gesture,
             timestamp: gesture.timestamp,
@@ -117,6 +132,10 @@ final class CommandEngine: CommandEngineProtocol {
             mappedAction = query.isEmpty ? nil : .webSearch(query: query)
         } else {
             switch normalized {
+            case "confirm", "confirm action", "yes confirm":
+                mappedAction = .confirmPendingAction
+            case "cancel", "cancel action", "no cancel":
+                mappedAction = .cancelPendingAction
             case "go back to aircontrol", "go back to air control",
                  "back to aircontrol", "back to air control",
                  "return to aircontrol", "return to air control",
@@ -188,7 +207,7 @@ final class CommandEngine: CommandEngineProtocol {
             return .rejected(reason: "Command not in allow-list.")
         }
 
-        return applyCooldownAndSafety(
+        return applyConflictCooldownAndSafety(
             action: action,
             source: .voice,
             timestamp: voiceCommand.timestamp,
@@ -198,21 +217,68 @@ final class CommandEngine: CommandEngineProtocol {
 
     func resetCooldowns() {
         lastDiscreteActionTime = nil
+        lastVoiceActionTime = nil
+        lastGestureDiscreteTime = nil
     }
 
-    private func applyCooldownAndSafety(
+    private func applyConflictCooldownAndSafety(
         action: MacAction,
         source: ActionSource,
         timestamp: Date,
         settings: UserSettings
     ) -> CommandDecision {
+        // Safety/control/confirmation voice commands always bypass conflict windows & cooldown
+        if action.bypassesConflictAndCooldown {
+            approvedCount += 1
+            return .approved(ActionRequest(action: action, source: source, requiresConfirmation: false, timestamp: timestamp))
+        }
+
+        let conflictWindowSeconds = Double(settings.conflictWindowMs) / 1000.0
         let cooldownSeconds = Double(settings.actionCooldownMs) / 1000.0
-        if let lastTime = lastDiscreteActionTime,
-           timestamp.timeIntervalSince(lastTime) < cooldownSeconds {
+
+        // Cross-channel conflict resolution when Voice + Gestures operate simultaneously
+        switch settings.conflictPolicy {
+        case .voicePriority:
+            if source == .gesture,
+               let lastVoice = lastVoiceActionTime,
+               timestamp.timeIntervalSince(lastVoice) < conflictWindowSeconds {
+                conflictSuppressedCount += 1
+                return .rejected(reason: "Suppressed by Voice Priority conflict policy.")
+            }
+        case .gesturePriority:
+            if source == .voice,
+               let lastGesture = lastGestureDiscreteTime,
+               timestamp.timeIntervalSince(lastGesture) < conflictWindowSeconds {
+                conflictSuppressedCount += 1
+                return .rejected(reason: "Suppressed by Gesture Priority conflict policy.")
+            }
+        case .firstWins:
+            if let lastTime = lastDiscreteActionTime,
+               timestamp.timeIntervalSince(lastTime) < cooldownSeconds {
+                conflictSuppressedCount += 1
+                return .rejected(reason: "Cooldown active.")
+            }
+        }
+
+        // Same-channel cooldown protection (prevents double-triggering)
+        if source == .gesture,
+           let lastGesture = lastGestureDiscreteTime,
+           timestamp.timeIntervalSince(lastGesture) < cooldownSeconds {
+            return .rejected(reason: "Cooldown active.")
+        }
+        if source == .voice,
+           let lastVoice = lastVoiceActionTime,
+           timestamp.timeIntervalSince(lastVoice) < cooldownSeconds {
             return .rejected(reason: "Cooldown active.")
         }
 
         lastDiscreteActionTime = timestamp
+        if source == .voice {
+            lastVoiceActionTime = timestamp
+        } else if source == .gesture {
+            lastGestureDiscreteTime = timestamp
+        }
+
         let needsConfirm = action.isSensitive && settings.requireConfirmationForSensitive
         let request = ActionRequest(
             action: action,
@@ -220,6 +286,12 @@ final class CommandEngine: CommandEngineProtocol {
             requiresConfirmation: needsConfirm,
             timestamp: timestamp
         )
-        return needsConfirm ? .requiresConfirmation(request) : .approved(request)
+        if needsConfirm {
+            confirmationPromptCount += 1
+            return .requiresConfirmation(request)
+        } else {
+            approvedCount += 1
+            return .approved(request)
+        }
     }
 }

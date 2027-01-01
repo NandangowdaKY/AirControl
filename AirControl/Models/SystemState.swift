@@ -26,7 +26,7 @@ enum SystemState: Equatable, Sendable {
         case .starting:
             return "Checking permissions and initializing input modules…"
         case .active:
-            return "AirControl shell is active and ready for input events."
+            return "AirControl is active and routing inputs through CommandEngine."
         case .paused:
             return "Control is paused. No system actions will be executed."
         case .permissionNeeded(let missing):
@@ -58,6 +58,44 @@ enum InputMode: String, CaseIterable, Identifiable, Codable, Sendable {
 
     var requiresVoice: Bool {
         self == .voiceOnly || self == .combined
+    }
+}
+
+enum ConflictPolicy: String, CaseIterable, Identifiable, Codable, Sendable {
+    case voicePriority = "Voice Priority"
+    case gesturePriority = "Gesture Priority"
+    case firstWins = "First Input Wins"
+
+    var id: String { rawValue }
+
+    var explanation: String {
+        switch self {
+        case .voicePriority:
+            return "When a voice command fires, overlapping gesture clicks/scrolls are briefly suppressed (pointer motion stays smooth)."
+        case .gesturePriority:
+            return "When a gesture click/scroll fires, overlapping voice actions are briefly suppressed (safety/control voice commands still work)."
+        case .firstWins:
+            return "Both channels share a strict cooldown; whichever deliberate input arrives first executes."
+        }
+    }
+}
+
+struct PendingConfirmation: Identifiable, Equatable, Sendable {
+    let id: UUID
+    let request: ActionRequest
+    let createdAt: Date
+    let expiresAt: Date
+
+    init(
+        id: UUID = UUID(),
+        request: ActionRequest,
+        createdAt: Date = Date(),
+        timeoutSeconds: TimeInterval = 10.0
+    ) {
+        self.id = id
+        self.request = request
+        self.createdAt = createdAt
+        self.expiresAt = createdAt.addingTimeInterval(timeoutSeconds)
     }
 }
 

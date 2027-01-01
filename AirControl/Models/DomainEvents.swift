@@ -61,6 +61,8 @@ enum MacAction: Equatable, Sendable {
     case returnToPreviousApp
     case pauseControl
     case stopControl
+    case confirmPendingAction
+    case cancelPendingAction
     case adjustVolume(delta: Int)
     case setMute(Bool)
     case navigateBack
@@ -94,6 +96,8 @@ enum MacAction: Equatable, Sendable {
         case .returnToPreviousApp: return "Previous App"
         case .pauseControl: return "Pause AirControl"
         case .stopControl: return "Stop AirControl"
+        case .confirmPendingAction: return "Confirm Pending Action"
+        case .cancelPendingAction: return "Cancel Pending Action"
         case .adjustVolume(let delta): return delta >= 0 ? "Increase Volume" : "Decrease Volume"
         case .setMute(let muted): return muted ? "Mute Volume" : "Unmute Volume"
         case .navigateBack: return "Navigate Back"
@@ -118,6 +122,16 @@ enum MacAction: Equatable, Sendable {
         switch self {
         case .deleteItem: return true
         default: return false
+        }
+    }
+
+    /// Control and confirmation actions should never be suppressed by gesture/voice conflict windows.
+    var bypassesConflictAndCooldown: Bool {
+        switch self {
+        case .pauseControl, .stopControl, .confirmPendingAction, .cancelPendingAction, .showAirControl:
+            return true
+        default:
+            return false
         }
     }
 }

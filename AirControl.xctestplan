@@ -1,0 +1,38 @@
+{
+  "configurations" : [
+    {
+      "id" : "8493B2D4-6E12-4C35-BB0F-9D29A2CACB79",
+      "name" : "Test Scheme Action",
+      "options" : {
+
+      }
+    }
+  ],
+  "defaultOptions" : {
+    "performanceAntipatternCheckerEnabled" : true,
+    "targetForVariableExpansion" : {
+      "containerPath" : "container:AirControl.xcodeproj",
+      "identifier" : "F67AE62430E4FA4400C52342",
+      "name" : "AirControl"
+    }
+  },
+  "testTargets" : [
+    {
+      "parallelizable" : true,
+      "target" : {
+        "containerPath" : "container:AirControl.xcodeproj",
+        "identifier" : "F67AE63130E4FA4600C52342",
+        "name" : "AirControlTests"
+      }
+    },
+    {
+      "parallelizable" : true,
+      "target" : {
+        "containerPath" : "container:AirControl.xcodeproj",
+        "identifier" : "F67AE63B30E4FA4600C52342",
+        "name" : "AirControlUITests"
+      }
+    }
+  ],
+  "version" : 1
+}

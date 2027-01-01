@@ -24,6 +24,7 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		F64A5D4F30E77DD200924B57 /* AirControl.xctestplan */ = {isa = PBXFileReference; lastKnownFileType = text; path = AirControl.xctestplan; sourceTree = "<group>"; };
 		F67AE62530E4FA4400C52342 /* AirControl.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = AirControl.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		F67AE63230E4FA4600C52342 /* AirControlTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = AirControlTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		F67AE63C30E4FA4600C52342 /* AirControlUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = AirControlUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -75,6 +76,7 @@
 		F67AE61C30E4FA4400C52342 = {
 			isa = PBXGroup;
 			children = (
+				F64A5D4F30E77DD200924B57 /* AirControl.xctestplan */,
 				F67AE62730E4FA4400C52342 /* AirControl */,
 				F67AE63530E4FA4600C52342 /* AirControlTests */,
 				F67AE63F30E4FA4600C52342 /* AirControlUITests */,

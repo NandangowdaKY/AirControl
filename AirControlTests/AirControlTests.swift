@@ -679,3 +679,215 @@ struct AirControlPhase3VoiceTests {
         #expect(barState.phase == .hidden)
     }
 }
+
+
+@MainActor
+final class MockActionProvider: MacActionProviderProtocol {
+    var isAccessibilityTrusted: Bool = true
+    private(set) var executedActions: [MacAction] = []
+
+    func perform(_ action: MacAction) throws {
+        executedActions.append(action)
+    }
+}
+
+@MainActor
+struct AirControlPhase4IntegrationTests {
+
+    private func makeIsolatedSettings() -> (UserSettings, UserDefaults, String) {
+        let suiteName = "com.nandan.AirControl.phase4Tests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        let settings = UserSettings(defaults: defaults)
+        return (settings, defaults, suiteName)
+    }
+
+    @Test("Combined mode runs camera and microphone simultaneously and live mode switch transitions cleanly")
+    func combinedModeAndLiveSwitch() async {
+        let (settings, defaults, suiteName) = makeIsolatedSettings()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        settings.activeMode = .combined
+        let coordinator = AirControlCoordinator(
+            settings: settings,
+            permissions: MockPermissionManager(),
+            cameraService: MockCameraService(),
+            speechService: MockSpeechService(),
+            actionEngine: ActionEngine(actionProvider: MockActionProvider())
+        )
+
+        await coordinator.start()
+        #expect(coordinator.state == .active)
+        #expect(coordinator.isCameraActive)
+        #expect(coordinator.isMicrophoneActive)
+
+        await coordinator.switchMode(to: .voiceOnly)
+        #expect(coordinator.state == .active)
+        #expect(!coordinator.isCameraActive)
+        #expect(coordinator.isMicrophoneActive)
+
+        await coordinator.switchMode(to: .gestureOnly)
+        #expect(coordinator.state == .active)
+        #expect(coordinator.isCameraActive)
+        #expect(!coordinator.isMicrophoneActive)
+    }
+
+    @Test("Voice Priority suppresses overlapping gesture clicks while keeping pointer motion smooth")
+    func voicePriorityConflictResolution() {
+        let (settings, defaults, suiteName) = makeIsolatedSettings()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        settings.conflictPolicy = .voicePriority
+        settings.conflictWindowMs = 600
+        settings.actionCooldownMs = 100
+
+        let engine = CommandEngine()
+        let t0 = Date(timeIntervalSince1970: 10_000)
+
+        let voiceDecision = engine.evaluate(
+            voiceCommand: VoiceCommand(phrase: "volume up", confidence: 0.95, timestamp: t0),
+            systemState: .active,
+            settings: settings
+        )
+        if case .approved(let req) = voiceDecision {
+            #expect(req.action == .adjustVolume(delta: 10))
+        } else {
+            Issue.record("Expected voice command to be approved")
+        }
+
+        // Overlapping gesture click 200ms later is suppressed by Voice Priority
+        let gestureClick = engine.evaluate(
+            gesture: GestureEvent(type: .pinchClick, confidence: 0.95, timestamp: t0.addingTimeInterval(0.2)),
+            systemState: .active,
+            settings: settings
+        )
+        #expect(gestureClick == .rejected(reason: "Suppressed by Voice Priority conflict policy."))
+        #expect(engine.conflictSuppressedCount == 1)
+
+        // Continuous pointer motion is NEVER blocked during voice priority window
+        let pointerMove = engine.evaluate(
+            gesture: GestureEvent(type: .pointerMove, confidence: 0.95, normalizedPosition: CGPoint(x: 0.5, y: 0.5), timestamp: t0.addingTimeInterval(0.25)),
+            systemState: .active,
+            settings: settings
+        )
+        if case .approved(let req) = pointerMove {
+            #expect(req.action == .movePointer(CGPoint(x: 0.5, y: 0.5)))
+        } else {
+            Issue.record("Expected pointerMove to remain unblocked")
+        }
+    }
+
+    @Test("Gesture Priority suppresses overlapping voice scroll while allowing safety stop command")
+    func gesturePriorityConflictResolution() {
+        let (settings, defaults, suiteName) = makeIsolatedSettings()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        settings.conflictPolicy = .gesturePriority
+        settings.conflictWindowMs = 600
+        settings.actionCooldownMs = 100
+
+        let engine = CommandEngine()
+        let t0 = Date(timeIntervalSince1970: 11_000)
+
+        let gestureDecision = engine.evaluate(
+            gesture: GestureEvent(type: .pinchClick, confidence: 0.95, timestamp: t0),
+            systemState: .active,
+            settings: settings
+        )
+        if case .approved = gestureDecision {} else {
+            Issue.record("Expected gesture click to be approved")
+        }
+
+        let voiceScroll = engine.evaluate(
+            voiceCommand: VoiceCommand(phrase: "scroll down", confidence: 0.95, timestamp: t0.addingTimeInterval(0.2)),
+            systemState: .active,
+            settings: settings
+        )
+        #expect(voiceScroll == .rejected(reason: "Suppressed by Gesture Priority conflict policy."))
+
+        // Safety/control command still bypasses conflict window
+        let stopDecision = engine.evaluate(
+            voiceCommand: VoiceCommand(phrase: "stop control", confidence: 0.95, timestamp: t0.addingTimeInterval(0.25)),
+            systemState: .active,
+            settings: settings
+        )
+        if case .approved(let req) = stopDecision {
+            #expect(req.action == .stopControl)
+        } else {
+            Issue.record("Expected stopControl to bypass conflict suppression")
+        }
+    }
+
+    @Test("Sensitive action queues confirmation and executes only when explicitly confirmed")
+    func sensitiveConfirmationApproveFlow() {
+        let (settings, defaults, suiteName) = makeIsolatedSettings()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        settings.requireConfirmationForSensitive = true
+
+        let mockProvider = MockActionProvider()
+        let coordinator = AirControlCoordinator(
+            settings: settings,
+            permissions: MockPermissionManager(),
+            cameraService: MockCameraService(),
+            speechService: MockSpeechService(),
+            actionEngine: ActionEngine(actionProvider: mockProvider)
+        )
+
+        coordinator.triggerCommandCentreAction("delete item")
+        #expect(coordinator.pendingConfirmation?.request.action == .deleteItem)
+        #expect(mockProvider.executedActions.isEmpty)
+
+        coordinator.confirmPendingAction()
+        #expect(coordinator.pendingConfirmation == nil)
+        #expect(mockProvider.executedActions == [.deleteItem])
+    }
+
+    @Test("Cancelling pending sensitive action clears state without executing")
+    func sensitiveConfirmationCancelFlow() {
+        let (settings, defaults, suiteName) = makeIsolatedSettings()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        settings.requireConfirmationForSensitive = true
+
+        let mockProvider = MockActionProvider()
+        let coordinator = AirControlCoordinator(
+            settings: settings,
+            permissions: MockPermissionManager(),
+            cameraService: MockCameraService(),
+            speechService: MockSpeechService(),
+            actionEngine: ActionEngine(actionProvider: mockProvider)
+        )
+
+        coordinator.triggerCommandCentreAction("delete item")
+        #expect(coordinator.pendingConfirmation != nil)
+
+        coordinator.cancelPendingConfirmation(reason: "Test cancel")
+        #expect(coordinator.pendingConfirmation == nil)
+        #expect(mockProvider.executedActions.isEmpty)
+    }
+
+    @Test("VoiceCommandParser parses 'Nexus, confirm' and 'Nexus, cancel' cleanly")
+    func voiceConfirmAndCancelParsing() {
+        var parser = VoiceCommandParser()
+        let t0 = Date(timeIntervalSince1970: 12_000)
+
+        let confirmRes = parser.consume(
+            update: SpeechTranscriptUpdate(transcript: "Nexus, confirm", isFinal: false, confidence: 0.95, timestamp: t0),
+            requireWakeWord: true,
+            wakeWord: "nexus"
+        )
+        if case .matched(let cmd) = confirmRes {
+            #expect(cmd.phrase == "confirm")
+        } else {
+            Issue.record("Expected 'Nexus, confirm' to match")
+        }
+
+        parser.reset()
+        let cancelRes = parser.consume(
+            update: SpeechTranscriptUpdate(transcript: "Nexus, cancel", isFinal: false, confidence: 0.95, timestamp: t0.addingTimeInterval(1.0)),
+            requireWakeWord: true,
+            wakeWord: "nexus"
+        )
+        if case .matched(let cmd) = cancelRes {
+            #expect(cmd.phrase == "cancel")
+        } else {
+            Issue.record("Expected 'Nexus, cancel' to match")
+        }
+    }
+}

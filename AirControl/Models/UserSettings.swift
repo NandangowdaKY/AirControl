@@ -27,6 +27,8 @@ final class UserSettings {
         static let voiceAudioFeedback = "aircontrol.voiceAudioFeedback"
         static let requireWakeWord = "aircontrol.requireWakeWord"
         static let wakeWord = "aircontrol.wakeWord"
+        static let conflictPolicy = "aircontrol.conflictPolicy"
+        static let conflictWindowMs = "aircontrol.conflictWindowMs"
     }
 
     private let defaults: UserDefaults
@@ -116,6 +118,15 @@ final class UserSettings {
         didSet { defaults.set(wakeWord, forKey: Keys.wakeWord) }
     }
 
+    // Phase 4 Integrated Conflict Resolution
+    var conflictPolicy: ConflictPolicy {
+        didSet { defaults.set(conflictPolicy.rawValue, forKey: Keys.conflictPolicy) }
+    }
+
+    var conflictWindowMs: Int {
+        didSet { defaults.set(conflictWindowMs, forKey: Keys.conflictWindowMs) }
+    }
+
     var calibrationRegion: CalibrationRegion {
         CalibrationRegion(padding: calibrationPadding)
     }
@@ -135,7 +146,7 @@ final class UserSettings {
            let mode = InputMode(rawValue: rawMode) {
             self.activeMode = mode
         } else {
-            self.activeMode = .gestureOnly
+            self.activeMode = .combined
         }
 
         if let rawAppearance = defaults.string(forKey: Keys.appearance),
@@ -143,6 +154,13 @@ final class UserSettings {
             self.appearance = mode
         } else {
             self.appearance = .system
+        }
+
+        if let rawPolicy = defaults.string(forKey: Keys.conflictPolicy),
+           let policy = ConflictPolicy(rawValue: rawPolicy) {
+            self.conflictPolicy = policy
+        } else {
+            self.conflictPolicy = .voicePriority
         }
 
         self.pointerSpeed = defaults.object(forKey: Keys.pointerSpeed) as? Double ?? 1.0
@@ -166,10 +184,12 @@ final class UserSettings {
         self.voiceAudioFeedback = defaults.object(forKey: Keys.voiceAudioFeedback) as? Bool ?? true
         self.requireWakeWord = defaults.object(forKey: Keys.requireWakeWord) as? Bool ?? true
         self.wakeWord = defaults.string(forKey: Keys.wakeWord) ?? "nexus"
+
+        self.conflictWindowMs = defaults.object(forKey: Keys.conflictWindowMs) as? Int ?? 650
     }
 
     func resetToDefaults() {
-        activeMode = .gestureOnly
+        activeMode = .combined
         appearance = .system
         pointerSpeed = 1.0
         gestureSensitivity = 0.75
@@ -190,5 +210,7 @@ final class UserSettings {
         voiceAudioFeedback = true
         requireWakeWord = true
         wakeWord = "nexus"
+        conflictPolicy = .voicePriority
+        conflictWindowMs = 650
     }
 }

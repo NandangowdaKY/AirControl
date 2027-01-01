@@ -90,7 +90,7 @@ final class MacActionProvider: MacActionProviderProtocol {
             try closeApplication(named: name)
         case .returnToPreviousApp:
             try activatePreviousApplication()
-        case .navigateAppSection, .showAirControl, .pauseControl, .stopControl:
+        case .navigateAppSection, .showAirControl, .pauseControl, .stopControl, .confirmPendingAction, .cancelPendingAction:
             break
         case .adjustVolume(let delta):
             runAppleScript("set volume output volume ((output volume of (get volume settings)) + (\(delta)))")
@@ -136,7 +136,8 @@ final class MacActionProvider: MacActionProviderProtocol {
             try requireAccessibility()
             try postKeyCombo(keyCode: 50, flags: .maskCommand)
         case .deleteItem:
-            break
+            try requireAccessibility()
+            try postKeyCombo(keyCode: 51, flags: .maskCommand) // Cmd + Delete (only after confirmation)
         }
     }
 

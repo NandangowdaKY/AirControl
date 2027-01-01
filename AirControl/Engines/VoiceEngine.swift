@@ -35,7 +35,6 @@ struct VoiceCommandParser: Sendable {
         "help": .help
     ]
 
-    /// Sorted longest-first during matching so "go back to aircontrol" beats "go back".
     static let fixedCommandPhrases: [String] = [
         "go back to aircontrol",
         "go back to air control",
@@ -57,6 +56,12 @@ struct VoiceCommandParser: Sendable {
         "previous app",
         "last app",
         "switch back",
+        "confirm action",
+        "yes confirm",
+        "confirm",
+        "cancel action",
+        "no cancel",
+        "cancel",
         "pause control",
         "pause aircontrol",
         "pause air control",
@@ -104,7 +109,6 @@ struct VoiceCommandParser: Sendable {
         "delete item"
     ].sorted { $0.count > $1.count }
 
-    /// Short phrases that could be the prefix of a longer command ("go back" -> "go back to aircontrol").
     private static let waitForFinalShortPhrases: Set<String> = [
         "go back"
     ]
@@ -140,7 +144,6 @@ struct VoiceCommandParser: Sendable {
         let suffix: String
         if requireWakeWord {
             guard let afterWakeWord = Self.extractAfterWakeWord(in: rawSuffix, wakeWord: wakeWord) else {
-                // Ignore background speech that does not start with the wake word
                 if update.isFinal {
                     consumedWordCount = words.count
                 }
@@ -162,7 +165,7 @@ struct VoiceCommandParser: Sendable {
             return .matched(VoiceCommand(phrase: "open app System Settings", confidence: update.confidence, timestamp: update.timestamp))
         }
 
-        // 1. Check in-app AirControl navigation ("open setting", "open settings", "open dashboard", etc.)
+        // 1. Check in-app AirControl navigation
         if let sectionPhrase = matchInAppSection(in: suffix) {
             consumedWordCount = words.count
             return .matched(VoiceCommand(phrase: sectionPhrase, confidence: update.confidence, timestamp: update.timestamp))
@@ -241,7 +244,6 @@ struct VoiceCommandParser: Sendable {
             let paddedText = " " + text + " "
             let paddedVariant = " " + variant + " "
             if let range = paddedText.range(of: paddedVariant, options: .backwards) {
-                // Convert upperBound from paddedText back to text index
                 let distanceFromStart = paddedText.distance(from: paddedText.startIndex, to: range.upperBound) - 1
                 let clampedDistance = min(max(distanceFromStart, 0), text.count)
                 let idx = text.index(text.startIndex, offsetBy: clampedDistance)
