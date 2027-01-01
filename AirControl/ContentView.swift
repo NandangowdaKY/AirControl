@@ -75,15 +75,7 @@ struct ContentView: View {
         case .history:
             HistoryView(coordinator: coordinator)
         case .customisation:
-            PhasePlaceholderView(
-                section: .customisation,
-                targetPhase: "Phase 5 – Advanced Features",
-                plannedItems: [
-                    "Custom gesture assignments and activation poses",
-                    "Custom voice command phrases",
-                    "Drag-and-drop, window/app switching, and dictation options"
-                ]
-            )
+            CustomisationView(coordinator: coordinator)
         case .settings:
             SettingsView(settings: coordinator.settings, permissions: coordinator.permissions)
         case .help:

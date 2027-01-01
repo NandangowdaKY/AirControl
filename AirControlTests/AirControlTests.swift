@@ -891,3 +891,224 @@ struct AirControlPhase4IntegrationTests {
         }
     }
 }
+
+
+@MainActor
+struct AirControlPhase5AdvancedTests {
+
+    private func makeIsolatedSettings() -> (UserSettings, UserDefaults, String) {
+        let suiteName = "com.nandan.AirControl.phase5Tests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        let settings = UserSettings(defaults: defaults)
+        return (settings, defaults, suiteName)
+    }
+
+    @Test("Custom voice mappings match through VoiceCommandParser and resolve in CommandEngine")
+    func customVoiceMappingEndToEnd() {
+        let (settings, defaults, suiteName) = makeIsolatedSettings()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        settings.customVoiceMappings = [
+            CustomVoiceMapping(phrase: "open my portfolio", kind: .openURL, payload: "github.com/nandan")
+        ]
+
+        var parser = VoiceCommandParser()
+        let t0 = Date(timeIntervalSince1970: 13_000)
+        let parsed = parser.consume(
+            update: SpeechTranscriptUpdate(transcript: "Nexus, open my portfolio", isFinal: false, confidence: 0.95, timestamp: t0),
+            requireWakeWord: true,
+            wakeWord: "nexus",
+            customPhrases: settings.customVoiceMappings.map(\.phrase)
+        )
+
+        guard case .matched(let cmd) = parsed else {
+            Issue.record("Expected custom voice phrase to match")
+            return
+        }
+        #expect(cmd.phrase == "custom phrase open my portfolio")
+
+        let engine = CommandEngine()
+        let decision = engine.evaluate(voiceCommand: cmd, systemState: .active, settings: settings)
+        if case .approved(let req) = decision {
+            #expect(req.action == .openURL("https://github.com/nandan"))
+        } else {
+            Issue.record("Expected custom phrase to map to openURL")
+        }
+    }
+
+    @Test("Voice dictation waits for final transcript and maps to typeText action")
+    func voiceDictationTyping() {
+        let (settings, defaults, suiteName) = makeIsolatedSettings()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        var parser = VoiceCommandParser()
+        let t0 = Date(timeIntervalSince1970: 14_000)
+
+        let partial = parser.consume(
+            update: SpeechTranscriptUpdate(transcript: "Nexus, type Hello", isFinal: false, confidence: 0.95, timestamp: t0),
+            requireWakeWord: true,
+            wakeWord: "nexus"
+        )
+        #expect(partial == .waitingForQuery)
+
+        let finalRes = parser.consume(
+            update: SpeechTranscriptUpdate(transcript: "Nexus, type Hello Nandan!", isFinal: true, confidence: 0.95, timestamp: t0.addingTimeInterval(0.4)),
+            requireWakeWord: true,
+            wakeWord: "nexus"
+        )
+        guard case .matched(let cmd) = finalRes else {
+            Issue.record("Expected final dictation to match")
+            return
+        }
+
+        let engine = CommandEngine()
+        let decision = engine.evaluate(voiceCommand: cmd, systemState: .active, settings: settings)
+        if case .approved(let req) = decision {
+            #expect(req.action == .typeText("Hello Nandan!"))
+        } else {
+            Issue.record("Expected dictation to map to .typeText")
+        }
+    }
+
+    @Test("Custom gesture bindings remap pinch actions in CommandEngine")
+    func customGestureBindings() {
+        let (settings, defaults, suiteName) = makeIsolatedSettings()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        settings.indexPinchBinding = .doubleClick
+        settings.middlePinchBinding = .missionControl
+        settings.actionCooldownMs = 50
+
+        let engine = CommandEngine()
+        let t0 = Date(timeIntervalSince1970: 15_000)
+
+        let leftRes = engine.evaluate(
+            gesture: GestureEvent(type: .pinchClick, confidence: 0.95, timestamp: t0),
+            systemState: .active,
+            settings: settings
+        )
+        if case .approved(let req) = leftRes {
+            #expect(req.action == .doubleClick)
+        } else {
+            Issue.record("Expected remapped index pinch to trigger .doubleClick")
+        }
+
+        let rightRes = engine.evaluate(
+            gesture: GestureEvent(type: .rightClick, confidence: 0.95, timestamp: t0.addingTimeInterval(0.2)),
+            systemState: .active,
+            settings: settings
+        )
+        if case .approved(let req) = rightRes {
+            #expect(req.action == .missionControl)
+        } else {
+            Issue.record("Expected remapped middle pinch to trigger .missionControl")
+        }
+    }
+
+    @Test("GestureClassifier drag-and-drop emits dragStart, dragMove, and dragEnd when enabled")
+    func gestureDragAndDropLifecycle() {
+        var classifier = GestureClassifier()
+        let config = GestureClassifierConfig(
+            pinchThreshold: 0.06,
+            holdDurationSeconds: 0.05,
+            pointerSpeed: 1.0,
+            smoothingFactor: 1.0,
+            calibrationRegion: CalibrationRegion(padding: 0.0),
+            scrollSensitivity: 1.0,
+            dragEnabled: true
+        )
+        let t0 = Date(timeIntervalSince1970: 16_000)
+
+        func frame(at t: Date, x: Double, dist: Double) -> HandFrameFeatures {
+            HandFrameFeatures(
+                indexTip: CGPoint(x: x, y: 0.5),
+                thumbTip: CGPoint(x: x - dist, y: 0.5),
+                middleTip: CGPoint(x: x + 0.2, y: 0.5),
+                indexMCP: CGPoint(x: x, y: 0.7),
+                middleMCP: CGPoint(x: x + 0.15, y: 0.7),
+                ringTip: CGPoint(x: x + 0.1, y: 0.75),
+                ringMCP: CGPoint(x: x + 0.1, y: 0.7),
+                littleTip: CGPoint(x: x + 0.15, y: 0.75),
+                littleMCP: CGPoint(x: x + 0.15, y: 0.7),
+                confidence: 0.95,
+                timestamp: t
+            )
+        }
+
+        _ = classifier.process(features: frame(at: t0, x: 0.4, dist: 0.02), config: config)
+        let clickOut = classifier.process(features: frame(at: t0.addingTimeInterval(0.08), x: 0.4, dist: 0.02), config: config)
+        #expect(clickOut.events.first?.type == .pinchClick)
+
+        // Hold past 0.45s at initial position to anchor dragOrigin
+        _ = classifier.process(features: frame(at: t0.addingTimeInterval(0.46), x: 0.4, dist: 0.02), config: config)
+
+        // Move > 0.025 while still pinched -> dragStart
+        let dragStartOut = classifier.process(features: frame(at: t0.addingTimeInterval(0.55), x: 0.5, dist: 0.02), config: config)
+        #expect(dragStartOut.poseState == .dragging)
+        #expect(dragStartOut.events.first?.type == .dragStart)
+
+        // Continue moving -> dragMove
+        let dragMoveOut = classifier.process(features: frame(at: t0.addingTimeInterval(0.60), x: 0.6, dist: 0.02), config: config)
+        #expect(dragMoveOut.events.first?.type == .dragMove)
+
+        // Release pinch -> dragEnd
+        let dragEndOut = classifier.process(features: frame(at: t0.addingTimeInterval(0.65), x: 0.6, dist: 0.15), config: config)
+        #expect(dragEndOut.events.first?.type == .dragEnd)
+    }
+
+    @Test("UserSettings persists custom voice mappings, gesture bindings, and dragAndDropEnabled")
+    func customisationSettingsPersistence() {
+        let (settings, defaults, suiteName) = makeIsolatedSettings()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        settings.dragAndDropEnabled = false
+        settings.indexPinchBinding = .playPauseMedia
+        settings.middlePinchBinding = .switchApp
+        settings.customVoiceMappings = [
+            CustomVoiceMapping(phrase: "quick note", kind: .typeText, payload: "Hello!")
+        ]
+
+        let reloaded = UserSettings(defaults: defaults)
+        #expect(reloaded.dragAndDropEnabled == false)
+        #expect(reloaded.indexPinchBinding == .playPauseMedia)
+        #expect(reloaded.middlePinchBinding == .switchApp)
+        #expect(reloaded.customVoiceMappings.count == 1)
+        #expect(reloaded.customVoiceMappings.first?.payload == "Hello!")
+
+        reloaded.resetToDefaults()
+        #expect(reloaded.dragAndDropEnabled == true)
+        #expect(reloaded.indexPinchBinding == .leftClick)
+        #expect(reloaded.middlePinchBinding == .rightClick)
+        #expect(reloaded.customVoiceMappings.isEmpty)
+    }
+
+    @Test("CommandEngine maps Phase 5 media and window voice commands cleanly")
+    func phase5MediaAndWindowCommands() {
+        let (settings, defaults, suiteName) = makeIsolatedSettings()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        settings.actionCooldownMs = 50
+
+        let engine = CommandEngine()
+        var t = Date(timeIntervalSince1970: 17_000)
+        let checks: [(String, MacAction)] = [
+            ("mission control", .missionControl),
+            ("play pause", .playPauseMedia),
+            ("new tab", .newTab),
+            ("zoom in", .zoomIn),
+            ("zoom out", .zoomOut)
+        ]
+
+        for (phrase, expected) in checks {
+            t = t.addingTimeInterval(0.2)
+            let decision = engine.evaluate(
+                voiceCommand: VoiceCommand(phrase: phrase, confidence: 0.95, timestamp: t),
+                systemState: .active,
+                settings: settings
+            )
+            if case .approved(let req) = decision {
+                #expect(req.action == expected)
+            } else {
+                Issue.record("Expected \(phrase) to map to \(expected)")
+            }
+        }
+    }
+}

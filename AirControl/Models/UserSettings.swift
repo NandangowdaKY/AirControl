@@ -29,6 +29,10 @@ final class UserSettings {
         static let wakeWord = "aircontrol.wakeWord"
         static let conflictPolicy = "aircontrol.conflictPolicy"
         static let conflictWindowMs = "aircontrol.conflictWindowMs"
+        static let dragAndDropEnabled = "aircontrol.dragAndDropEnabled"
+        static let indexPinchBinding = "aircontrol.indexPinchBinding"
+        static let middlePinchBinding = "aircontrol.middlePinchBinding"
+        static let customVoiceMappings = "aircontrol.customVoiceMappings"
     }
 
     private let defaults: UserDefaults
@@ -101,7 +105,6 @@ final class UserSettings {
         didSet { defaults.set(pinchThreshold, forKey: Keys.pinchThreshold) }
     }
 
-    // Phase 3 Voice Controls
     var voiceControlEnabled: Bool {
         didSet { defaults.set(voiceControlEnabled, forKey: Keys.voiceControlEnabled) }
     }
@@ -118,13 +121,33 @@ final class UserSettings {
         didSet { defaults.set(wakeWord, forKey: Keys.wakeWord) }
     }
 
-    // Phase 4 Integrated Conflict Resolution
     var conflictPolicy: ConflictPolicy {
         didSet { defaults.set(conflictPolicy.rawValue, forKey: Keys.conflictPolicy) }
     }
 
     var conflictWindowMs: Int {
         didSet { defaults.set(conflictWindowMs, forKey: Keys.conflictWindowMs) }
+    }
+
+    // Phase 5 Customisation & Advanced Features
+    var dragAndDropEnabled: Bool {
+        didSet { defaults.set(dragAndDropEnabled, forKey: Keys.dragAndDropEnabled) }
+    }
+
+    var indexPinchBinding: GestureActionBinding {
+        didSet { defaults.set(indexPinchBinding.rawValue, forKey: Keys.indexPinchBinding) }
+    }
+
+    var middlePinchBinding: GestureActionBinding {
+        didSet { defaults.set(middlePinchBinding.rawValue, forKey: Keys.middlePinchBinding) }
+    }
+
+    var customVoiceMappings: [CustomVoiceMapping] {
+        didSet {
+            if let data = try? JSONEncoder().encode(customVoiceMappings) {
+                defaults.set(data, forKey: Keys.customVoiceMappings)
+            }
+        }
     }
 
     var calibrationRegion: CalibrationRegion {
@@ -163,6 +186,27 @@ final class UserSettings {
             self.conflictPolicy = .voicePriority
         }
 
+        if let rawIndex = defaults.string(forKey: Keys.indexPinchBinding),
+           let binding = GestureActionBinding(rawValue: rawIndex) {
+            self.indexPinchBinding = binding
+        } else {
+            self.indexPinchBinding = .leftClick
+        }
+
+        if let rawMiddle = defaults.string(forKey: Keys.middlePinchBinding),
+           let binding = GestureActionBinding(rawValue: rawMiddle) {
+            self.middlePinchBinding = binding
+        } else {
+            self.middlePinchBinding = .rightClick
+        }
+
+        if let data = defaults.data(forKey: Keys.customVoiceMappings),
+           let decoded = try? JSONDecoder().decode([CustomVoiceMapping].self, from: data) {
+            self.customVoiceMappings = decoded
+        } else {
+            self.customVoiceMappings = []
+        }
+
         self.pointerSpeed = defaults.object(forKey: Keys.pointerSpeed) as? Double ?? 1.0
         self.gestureSensitivity = defaults.object(forKey: Keys.gestureSensitivity) as? Double ?? 0.75
         self.scrollSpeed = defaults.object(forKey: Keys.scrollSpeed) as? Double ?? 1.0
@@ -186,6 +230,7 @@ final class UserSettings {
         self.wakeWord = defaults.string(forKey: Keys.wakeWord) ?? "nexus"
 
         self.conflictWindowMs = defaults.object(forKey: Keys.conflictWindowMs) as? Int ?? 650
+        self.dragAndDropEnabled = defaults.object(forKey: Keys.dragAndDropEnabled) as? Bool ?? true
     }
 
     func resetToDefaults() {
@@ -212,5 +257,9 @@ final class UserSettings {
         wakeWord = "nexus"
         conflictPolicy = .voicePriority
         conflictWindowMs = 650
+        dragAndDropEnabled = true
+        indexPinchBinding = .leftClick
+        middlePinchBinding = .rightClick
+        customVoiceMappings = []
     }
 }

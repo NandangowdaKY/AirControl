@@ -67,7 +67,8 @@ final class AirControlCoordinator {
             pointerSpeed: settings.pointerSpeed,
             smoothingFactor: settings.smoothingFactor,
             calibrationRegion: settings.calibrationRegion,
-            scrollSensitivity: settings.scrollSpeed
+            scrollSensitivity: settings.scrollSpeed,
+            dragEnabled: settings.dragAndDropEnabled
         )
         gestureEngine.updateConfig(config, mirrored: settings.mirrorCamera)
     }
@@ -296,6 +297,7 @@ final class AirControlCoordinator {
                 do {
                     try actionEngine.execute(request)
                     if case .movePointer = request.action {
+                    } else if case .dragMove = request.action {
                         // Continuous pointer motion does not flood command history
                     } else {
                         lastActionLabel = request.action.displayName
@@ -329,10 +331,14 @@ final class AirControlCoordinator {
             nexusOverlay.showListening(wakeWord: settings.wakeWord, partialCommand: partialAfterWake)
         }
 
+        let enabledCustomPhrases = settings.customVoiceMappings
+            .filter(\.isEnabled)
+            .map(\.phrase)
         let parsed = voiceEngine.processTranscript(
             update,
             requireWakeWord: settings.requireWakeWord,
-            wakeWord: settings.wakeWord
+            wakeWord: settings.wakeWord,
+            customPhrases: enabledCustomPhrases
         )
 
         switch parsed {

@@ -92,6 +92,7 @@ struct HandLandmarkOverlayView: View {
                     case .pinchClick, .pinchHolding: return .yellow
                     case .rightClick, .rightClickHolding: return .purple
                     case .scrolling: return .orange
+                    case .dragging: return .cyan
                     default: return .cyan
                     }
                 }()

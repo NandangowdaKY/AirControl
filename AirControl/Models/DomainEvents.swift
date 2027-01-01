@@ -8,6 +8,9 @@ enum GestureType: String, Codable, Sendable {
     case rightClick
     case scrollUp
     case scrollDown
+    case dragStart
+    case dragMove
+    case dragEnd
 }
 
 struct GestureEvent: Equatable, Sendable {
@@ -52,10 +55,15 @@ enum MacAction: Equatable, Sendable {
     case leftClick
     case doubleClick
     case rightClick
+    case dragStart(CGPoint)
+    case dragMove(CGPoint)
+    case dragEnd(CGPoint)
     case scroll(deltaY: Double)
     case lineScroll(lines: Int)
     case openApplication(name: String)
     case closeApplication(name: String)
+    case openURL(String)
+    case typeText(String)
     case navigateAppSection(AppSection)
     case showAirControl
     case returnToPreviousApp
@@ -65,6 +73,11 @@ enum MacAction: Equatable, Sendable {
     case cancelPendingAction
     case adjustVolume(delta: Int)
     case setMute(Bool)
+    case playPauseMedia
+    case missionControl
+    case newTab
+    case zoomIn
+    case zoomOut
     case navigateBack
     case navigateForward
     case pressEnter
@@ -87,10 +100,17 @@ enum MacAction: Equatable, Sendable {
         case .leftClick: return "Left Click"
         case .doubleClick: return "Double Click"
         case .rightClick: return "Right Click"
+        case .dragStart: return "Drag Start"
+        case .dragMove: return "Dragging"
+        case .dragEnd: return "Drag Drop"
         case .scroll(let deltaY): return deltaY >= 0 ? "Scroll Up" : "Scroll Down"
         case .lineScroll(let lines): return lines >= 0 ? "Scroll Up" : "Scroll Down"
         case .openApplication(let name): return "Open \(name)"
         case .closeApplication(let name): return "Close \(name)"
+        case .openURL(let url): return "Open \(url)"
+        case .typeText(let text):
+            let preview = text.count > 26 ? String(text.prefix(26)) + "…" : text
+            return "Type \"\(preview)\""
         case .navigateAppSection(let section): return "AirControl → \(section.rawValue)"
         case .showAirControl: return "Show AirControl"
         case .returnToPreviousApp: return "Previous App"
@@ -100,6 +120,11 @@ enum MacAction: Equatable, Sendable {
         case .cancelPendingAction: return "Cancel Pending Action"
         case .adjustVolume(let delta): return delta >= 0 ? "Increase Volume" : "Decrease Volume"
         case .setMute(let muted): return muted ? "Mute Volume" : "Unmute Volume"
+        case .playPauseMedia: return "Play / Pause Media"
+        case .missionControl: return "Mission Control"
+        case .newTab: return "New Tab"
+        case .zoomIn: return "Zoom In"
+        case .zoomOut: return "Zoom Out"
         case .navigateBack: return "Navigate Back"
         case .navigateForward: return "Navigate Forward"
         case .pressEnter: return "Press Enter"
@@ -125,10 +150,10 @@ enum MacAction: Equatable, Sendable {
         }
     }
 
-    /// Control and confirmation actions should never be suppressed by gesture/voice conflict windows.
     var bypassesConflictAndCooldown: Bool {
         switch self {
-        case .pauseControl, .stopControl, .confirmPendingAction, .cancelPendingAction, .showAirControl:
+        case .pauseControl, .stopControl, .confirmPendingAction, .cancelPendingAction, .showAirControl,
+             .dragStart, .dragMove, .dragEnd:
             return true
         default:
             return false

@@ -68,7 +68,7 @@ final class MacActionProvider: MacActionProviderProtocol {
         switch action {
         case .movePointer(let normalizedPoint):
             try requireAccessibility()
-            try movePointer(toNormalized: normalizedPoint)
+            try postMouseEvent(type: .mouseMoved, normalizedPoint: normalizedPoint, button: .left)
         case .leftClick:
             try requireAccessibility()
             try performClick(button: .left, clickCount: 1)
@@ -78,6 +78,15 @@ final class MacActionProvider: MacActionProviderProtocol {
         case .rightClick:
             try requireAccessibility()
             try performClick(button: .right, clickCount: 1)
+        case .dragStart(let point):
+            try requireAccessibility()
+            try postMouseEvent(type: .leftMouseDown, normalizedPoint: point, button: .left)
+        case .dragMove(let point):
+            try requireAccessibility()
+            try postMouseEvent(type: .leftMouseDragged, normalizedPoint: point, button: .left)
+        case .dragEnd(let point):
+            try requireAccessibility()
+            try postMouseEvent(type: .leftMouseUp, normalizedPoint: point, button: .left)
         case .scroll(let deltaY):
             try requireAccessibility()
             try performPixelScroll(deltaY: deltaY)
@@ -88,6 +97,14 @@ final class MacActionProvider: MacActionProviderProtocol {
             try openApplication(named: name)
         case .closeApplication(let name):
             try closeApplication(named: name)
+        case .openURL(let urlString):
+            guard let url = URL(string: urlString) else {
+                throw MacActionError.actionFailed("Invalid URL: \(urlString)")
+            }
+            NSWorkspace.shared.open(url)
+        case .typeText(let text):
+            try requireAccessibility()
+            try typeUnicodeText(text)
         case .returnToPreviousApp:
             try activatePreviousApplication()
         case .navigateAppSection, .showAirControl, .pauseControl, .stopControl, .confirmPendingAction, .cancelPendingAction:
@@ -96,6 +113,20 @@ final class MacActionProvider: MacActionProviderProtocol {
             runAppleScript("set volume output volume ((output volume of (get volume settings)) + (\(delta)))")
         case .setMute(let muted):
             runAppleScript("set volume output muted \(muted ? "true" : "false")")
+        case .playPauseMedia:
+            try performPlayPauseMedia()
+        case .missionControl:
+            try requireAccessibility()
+            try postKeyCombo(keyCode: 126, flags: .maskControl) // Ctrl + Up
+        case .newTab:
+            try requireAccessibility()
+            try postKeyCombo(keyCode: 17, flags: .maskCommand) // Cmd + T
+        case .zoomIn:
+            try requireAccessibility()
+            try postKeyCombo(keyCode: 24, flags: .maskCommand) // Cmd + =
+        case .zoomOut:
+            try requireAccessibility()
+            try postKeyCombo(keyCode: 27, flags: .maskCommand) // Cmd + -
         case .navigateBack:
             try requireAccessibility()
             try postKeyCombo(keyCode: 33, flags: .maskCommand)
@@ -137,7 +168,7 @@ final class MacActionProvider: MacActionProviderProtocol {
             try postKeyCombo(keyCode: 50, flags: .maskCommand)
         case .deleteItem:
             try requireAccessibility()
-            try postKeyCombo(keyCode: 51, flags: .maskCommand) // Cmd + Delete (only after confirmation)
+            try postKeyCombo(keyCode: 51, flags: .maskCommand)
         }
     }
 
@@ -147,25 +178,27 @@ final class MacActionProvider: MacActionProviderProtocol {
         }
     }
 
-    private func movePointer(toNormalized point: CGPoint) throws {
+    private func displayPoint(from normalized: CGPoint) -> CGPoint {
         let bounds = CGDisplayBounds(CGMainDisplayID())
-        let clampedX = min(max(point.x, 0.0), 1.0)
-        let clampedY = min(max(point.y, 0.0), 1.0)
-        let target = CGPoint(
+        let clampedX = min(max(normalized.x, 0.0), 1.0)
+        let clampedY = min(max(normalized.y, 0.0), 1.0)
+        return CGPoint(
             x: bounds.origin.x + clampedX * bounds.width,
             y: bounds.origin.y + clampedY * bounds.height
         )
+    }
 
-        guard let moveEvent = CGEvent(
+    private func postMouseEvent(type: CGEventType, normalizedPoint: CGPoint, button: CGMouseButton) throws {
+        let target = displayPoint(from: normalizedPoint)
+        guard let event = CGEvent(
             mouseEventSource: eventSource,
-            mouseType: .mouseMoved,
+            mouseType: type,
             mouseCursorPosition: target,
-            mouseButton: .left
+            mouseButton: button
         ) else {
             throw MacActionError.eventCreationFailed
         }
-
-        moveEvent.post(tap: .cghidEventTap)
+        event.post(tap: .cghidEventTap)
     }
 
     private func performClick(button: CGMouseButton, clickCount: Int64) throws {
@@ -237,6 +270,45 @@ final class MacActionProvider: MacActionProviderProtocol {
         up.post(tap: .cghidEventTap)
     }
 
+    /// Injects Unicode text directly into the focused app (WhatsApp, Safari, Notes, etc.) without touching the clipboard.
+    private func typeUnicodeText(_ text: String) throws {
+        let utf16Units = Array(text.utf16)
+        guard !utf16Units.isEmpty else { return }
+
+        let chunkSize = 18
+        var offset = 0
+        while offset < utf16Units.count {
+            let end = min(offset + chunkSize, utf16Units.count)
+            var slice = Array(utf16Units[offset..<end])
+
+            guard let down = CGEvent(keyboardEventSource: eventSource, virtualKey: 0, keyDown: true),
+                  let up = CGEvent(keyboardEventSource: eventSource, virtualKey: 0, keyDown: false) else {
+                throw MacActionError.eventCreationFailed
+            }
+            down.keyboardSetUnicodeString(stringLength: slice.count, unicodeString: &slice)
+            up.keyboardSetUnicodeString(stringLength: slice.count, unicodeString: &slice)
+            down.post(tap: .cghidEventTap)
+            up.post(tap: .cghidEventTap)
+
+            offset = end
+        }
+    }
+
+    private func performPlayPauseMedia() throws {
+        let runningNames = Set(NSWorkspace.shared.runningApplications.compactMap { $0.localizedName?.lowercased() })
+        if runningNames.contains("spotify") {
+            runAppleScript("tell application \"Spotify\" to playpause")
+            return
+        }
+        if runningNames.contains("music") {
+            runAppleScript("tell application \"Music\" to playpause")
+            return
+        }
+        // Fallback for YouTube / browsers / video players in foreground: Spacebar
+        try requireAccessibility()
+        try postKeyCombo(keyCode: 49, flags: [])
+    }
+
     private func openApplication(named appName: String) throws {
         if let app = InstalledAppCatalog.shared.resolve(spokenName: appName) {
             let config = NSWorkspace.OpenConfiguration()
@@ -259,7 +331,6 @@ final class MacActionProvider: MacActionProviderProtocol {
             throw MacActionError.actionFailed("Say \"Nexus, stop listening\" or press Cmd + Shift + . to stop AirControl.")
         }
 
-        // 1. Terminate matching running macOS app gracefully
         if let runningApp = InstalledAppCatalog.shared.resolveRunningApp(spokenName: appName) {
             if !runningApp.terminate() {
                 let targetName = runningApp.localizedName ?? appName
@@ -268,7 +339,6 @@ final class MacActionProvider: MacActionProviderProtocol {
             return
         }
 
-        // 2. If user said "close YouTube" (a web app open inside a browser), close the active browser tab (Cmd + W)
         if InstalledAppCatalog.shared.resolveWebApp(spokenName: appName) != nil {
             try requireAccessibility()
             try postKeyCombo(keyCode: 13, flags: .maskCommand)
@@ -284,7 +354,7 @@ final class MacActionProvider: MacActionProviderProtocol {
             return
         }
         try requireAccessibility()
-        try postKeyCombo(keyCode: 48, flags: .maskCommand) // Cmd + Tab fallback
+        try postKeyCombo(keyCode: 48, flags: .maskCommand)
     }
 
     private func performWebSearch(query: String) throws {

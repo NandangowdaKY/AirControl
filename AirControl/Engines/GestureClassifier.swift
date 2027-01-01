@@ -8,6 +8,25 @@ struct GestureClassifierConfig: Sendable {
     var smoothingFactor: Double
     var calibrationRegion: CalibrationRegion
     var scrollSensitivity: Double
+    var dragEnabled: Bool
+
+    init(
+        pinchThreshold: Double,
+        holdDurationSeconds: Double,
+        pointerSpeed: Double,
+        smoothingFactor: Double,
+        calibrationRegion: CalibrationRegion,
+        scrollSensitivity: Double,
+        dragEnabled: Bool = false
+    ) {
+        self.pinchThreshold = pinchThreshold
+        self.holdDurationSeconds = holdDurationSeconds
+        self.pointerSpeed = pointerSpeed
+        self.smoothingFactor = smoothingFactor
+        self.calibrationRegion = calibrationRegion
+        self.scrollSensitivity = scrollSensitivity
+        self.dragEnabled = dragEnabled
+    }
 }
 
 struct HandFrameFeatures: Sendable {
@@ -30,12 +49,14 @@ struct GestureClassifierOutput: Sendable {
 }
 
 /// Stateful gesture classifier with hold-time debouncing, latch-until-release click safety,
-/// and two-finger vertical scrolling.
+/// pinch-and-hold drag-and-drop, and forgiving two-finger vertical scrolling.
 struct GestureClassifier: Sendable {
     private var smoother = CursorSmoother()
 
     private var pinchStartTime: Date?
     private var pinchLatched = false
+    private var isDragging = false
+    private var dragOrigin: CGPoint?
 
     private var rightClickStartTime: Date?
     private var rightClickLatched = false
@@ -47,6 +68,8 @@ struct GestureClassifier: Sendable {
         smoother.reset()
         pinchStartTime = nil
         pinchLatched = false
+        isDragging = false
+        dragOrigin = nil
         rightClickStartTime = nil
         rightClickLatched = false
         lastScrollY = nil
@@ -70,12 +93,47 @@ struct GestureClassifier: Sendable {
         let thumbIndexDist = distance(features.thumbTip, indexTip)
         let thumbMiddleDist = distance(features.thumbTip, features.middleTip)
 
-        // 1. Check Left Pinch (Thumb + Index)
+        // 1. Check Left Pinch (Thumb + Index) & optional Drag-and-Drop
         if let d = thumbIndexDist, d < config.pinchThreshold {
             rightClickStartTime = nil
             lastScrollY = nil
 
             if pinchLatched {
+                if config.dragEnabled, let start = pinchStartTime {
+                    let calibrated = CalibrationMapper.mapToCalibratedScreenNormalized(
+                        displayPoint: indexTip,
+                        region: config.calibrationRegion,
+                        pointerSpeed: config.pointerSpeed
+                    )
+                    let smoothed = smoother.smooth(calibrated)
+
+                    if isDragging {
+                        events.append(
+                            GestureEvent(
+                                type: .dragMove,
+                                confidence: features.confidence,
+                                normalizedPosition: smoothed,
+                                timestamp: features.timestamp
+                            )
+                        )
+                        return GestureClassifierOutput(poseState: .dragging, events: events)
+                    } else if features.timestamp.timeIntervalSince(start) >= 0.45 {
+                        let origin = dragOrigin ?? smoothed
+                        dragOrigin = origin
+                        if hypot(smoothed.x - origin.x, smoothed.y - origin.y) >= 0.025 {
+                            isDragging = true
+                            events.append(
+                                GestureEvent(
+                                    type: .dragStart,
+                                    confidence: features.confidence,
+                                    normalizedPosition: smoothed,
+                                    timestamp: features.timestamp
+                                )
+                            )
+                            return GestureClassifierOutput(poseState: .dragging, events: events)
+                        }
+                    }
+                }
                 return GestureClassifierOutput(poseState: .pinchClick, events: [])
             }
 
@@ -97,9 +155,31 @@ struct GestureClassifier: Sendable {
                 pinchStartTime = features.timestamp
                 return GestureClassifierOutput(poseState: .pinchHolding, events: [])
             }
-        } else if let d = thumbIndexDist, d > releaseThreshold {
+        } else if thumbIndexDist == nil || (thumbIndexDist ?? 1.0) > releaseThreshold {
+            if isDragging {
+                let calibrated = CalibrationMapper.mapToCalibratedScreenNormalized(
+                    displayPoint: indexTip,
+                    region: config.calibrationRegion,
+                    pointerSpeed: config.pointerSpeed
+                )
+                let smoothed = smoother.smooth(calibrated)
+                events.append(
+                    GestureEvent(
+                        type: .dragEnd,
+                        confidence: features.confidence,
+                        normalizedPosition: smoothed,
+                        timestamp: features.timestamp
+                    )
+                )
+                isDragging = false
+                dragOrigin = nil
+                pinchStartTime = nil
+                pinchLatched = false
+                return GestureClassifierOutput(poseState: .pointer, events: events)
+            }
             pinchStartTime = nil
             pinchLatched = false
+            dragOrigin = nil
         }
 
         // 2. Check Right-Click Pinch (Thumb + Middle)
@@ -128,21 +208,21 @@ struct GestureClassifier: Sendable {
                 rightClickStartTime = features.timestamp
                 return GestureClassifierOutput(poseState: .rightClickHolding, events: [])
             }
-        } else if let d = thumbMiddleDist, d > releaseThreshold {
+        } else if thumbMiddleDist == nil || (thumbMiddleDist ?? 1.0) > releaseThreshold {
             rightClickStartTime = nil
             rightClickLatched = false
         }
 
-        // 3. Check Two-Finger Scroll Pose (Index + Middle extended & close together, Ring & Little curled)
+        // 3. Check Two-Finger Scroll Pose (forgiving tuned pose)
         if isTwoFingerScrollPose(features), let middleTip = features.middleTip {
             let midY = (indexTip.y + middleTip.y) * 0.5
             defer { lastScrollY = midY }
 
             if let prevY = lastScrollY {
                 let deltaY = midY - prevY
-                let minDelta = max(0.012 / max(config.scrollSensitivity, 0.5), 0.006)
+                let minDelta = max(0.008 / max(config.scrollSensitivity, 0.5), 0.004)
                 let canEmit = lastScrollEmitTime.map {
-                    features.timestamp.timeIntervalSince($0) >= 0.08
+                    features.timestamp.timeIntervalSince($0) >= 0.06
                 } ?? true
 
                 if abs(deltaY) >= minDelta && canEmit {
@@ -189,19 +269,18 @@ struct GestureClassifier: Sendable {
             return false
         }
 
-        // In display-ready normalized coordinates (y = 0 at top), extended finger has tip.y < mcp.y
-        let indexExtended = indexTip.y < (indexMCP.y - 0.05)
-        let middleExtended = middleTip.y < (middleMCP.y - 0.05)
-        let fingersClose = hypot(indexTip.x - middleTip.x, indexTip.y - middleTip.y) < 0.09
+        let indexExtended = indexTip.y < (indexMCP.y - 0.035)
+        let middleExtended = middleTip.y < (middleMCP.y - 0.035)
+        let fingersClose = hypot(indexTip.x - middleTip.x, indexTip.y - middleTip.y) < 0.13
 
         let ringCurled: Bool = {
             guard let tip = f.ringTip, let mcp = f.ringMCP else { return true }
-            return tip.y > (mcp.y - 0.03)
+            return tip.y > (mcp.y - 0.04)
         }()
 
         let littleCurled: Bool = {
             guard let tip = f.littleTip, let mcp = f.littleMCP else { return true }
-            return tip.y > (mcp.y - 0.03)
+            return tip.y > (mcp.y - 0.04)
         }()
 
         return indexExtended && middleExtended && fingersClose && ringCurled && littleCurled

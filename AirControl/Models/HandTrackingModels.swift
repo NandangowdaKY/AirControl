@@ -39,6 +39,7 @@ enum DetectedPoseState: String, Equatable, Sendable {
     case rightClickHolding = "Right-Click Holding…"
     case rightClick = "Right Click"
     case scrolling = "Two-Finger Scroll"
+    case dragging = "Dragging"
 }
 
 struct HandPoseSnapshot: Equatable, Sendable {

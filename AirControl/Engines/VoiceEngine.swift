@@ -69,6 +69,15 @@ struct VoiceCommandParser: Sendable {
         "stop listening",
         "stop aircontrol",
         "stop air control",
+        "mission control",
+        "show all windows",
+        "play pause",
+        "play music",
+        "pause music",
+        "resume music",
+        "new tab",
+        "zoom in",
+        "zoom out",
         "increase volume",
         "volume up",
         "decrease volume",
@@ -125,6 +134,7 @@ struct VoiceCommandParser: Sendable {
         update: SpeechTranscriptUpdate,
         requireWakeWord: Bool = false,
         wakeWord: String = "nexus",
+        customPhrases: [String] = [],
         resolveInstalledApp: (String) -> String? = { InstalledAppCatalog.shared.resolveOpenableName(spokenName: $0) }
     ) -> VoiceParseResult {
         let cleaned = Self.normalize(update.transcript)
@@ -157,7 +167,19 @@ struct VoiceCommandParser: Sendable {
             suffix = rawSuffix
         }
 
-        // 0. Explicit macOS System Settings takes precedence over AirControl Settings
+        // 0a. Check user-defined custom voice phrases first (highest user priority)
+        let sortedCustom = customPhrases
+            .map { Self.normalize($0) }
+            .filter { !$0.isEmpty }
+            .sorted { $0.count > $1.count }
+        for custom in sortedCustom {
+            if suffix == custom || suffix.hasSuffix(" " + custom) {
+                consumedWordCount = words.count
+                return .matched(VoiceCommand(phrase: "custom phrase \(custom)", confidence: update.confidence, timestamp: update.timestamp))
+            }
+        }
+
+        // 0b. Explicit macOS System Settings takes precedence over AirControl Settings
         if suffix == "open system settings" || suffix.hasSuffix(" open system settings")
             || suffix == "open system setting" || suffix.hasSuffix(" open system setting")
             || suffix == "open mac settings" || suffix.hasSuffix(" open mac settings") {
@@ -171,7 +193,18 @@ struct VoiceCommandParser: Sendable {
             return .matched(VoiceCommand(phrase: sectionPhrase, confidence: update.confidence, timestamp: update.timestamp))
         }
 
-        // 2. Check fixed allow-listed phrases (longest first)
+        // 2. Check voice typing / dictation ("type <text>" or "dictate <text>") — waits for final
+        if let dictateText = extractTarget(from: suffix, prefixes: ["dictate ", "type "]) {
+            if update.isFinal {
+                consumedWordCount = words.count
+                // Preserve original punctuation/casing after "type "/"dictate " from update.transcript if possible
+                let rawPreserved = Self.extractRawAfterKeyword(in: update.transcript, keywords: ["dictate ", "type "]) ?? dictateText
+                return .matched(VoiceCommand(phrase: "type text \(rawPreserved)", confidence: update.confidence, timestamp: update.timestamp))
+            }
+            return .waitingForQuery
+        }
+
+        // 3. Check fixed allow-listed phrases (longest first)
         for phrase in Self.fixedCommandPhrases {
             if suffix == phrase || suffix.hasSuffix(" " + phrase) {
                 if Self.waitForFinalShortPhrases.contains(phrase) && !update.isFinal {
@@ -182,7 +215,7 @@ struct VoiceCommandParser: Sendable {
             }
         }
 
-        // 3. Check "close <any app>" / "quit <any app>" / "exit <any app>"
+        // 4. Check "close <any app>" / "quit <any app>" / "exit <any app>"
         if let closeTarget = extractTarget(from: suffix, prefixes: ["close ", "quit ", "exit "]) {
             if let resolvedAppName = resolveInstalledApp(closeTarget) {
                 consumedWordCount = words.count
@@ -195,7 +228,7 @@ struct VoiceCommandParser: Sendable {
             return .waitingForQuery
         }
 
-        // 4. Check "open <any installed Mac app or web app>" / "launch <app>"
+        // 5. Check "open <any installed Mac app or web app>" / "launch <app>"
         if let openTarget = extractTarget(from: suffix, prefixes: ["open ", "launch "]) {
             if let resolvedAppName = resolveInstalledApp(openTarget) {
                 consumedWordCount = words.count
@@ -208,7 +241,7 @@ struct VoiceCommandParser: Sendable {
             return .waitingForQuery
         }
 
-        // 5. Check "search <query>" or "search for <query>"
+        // 6. Check "search <query>" or "search for <query>"
         if let searchPrefixRange = suffix.range(of: "search for ") ?? suffix.range(of: "search ") {
             let query = String(suffix[searchPrefixRange.upperBound...])
                 .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -255,6 +288,23 @@ struct VoiceCommandParser: Sendable {
 
         guard let endIdx = bestEndIndex else { return nil }
         return String(text[endIdx...]).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func extractRawAfterKeyword(in rawTranscript: String, keywords: [String]) -> String? {
+        let lower = rawTranscript.lowercased()
+        for keyword in keywords {
+            if let range = lower.range(of: keyword, options: .backwards) {
+                let startOffset = lower.distance(from: lower.startIndex, to: range.upperBound)
+                if startOffset < rawTranscript.count {
+                    let idx = rawTranscript.index(rawTranscript.startIndex, offsetBy: startOffset)
+                    let text = String(rawTranscript[idx...]).trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !text.isEmpty {
+                        return text
+                    }
+                }
+            }
+        }
+        return nil
     }
 
     private func matchInAppSection(in suffix: String) -> String? {
@@ -304,7 +354,7 @@ protocol VoiceEngineProtocol: AnyObject {
     func deactivate()
     func updateAudioLevel(_ level: Float)
     func reportError(_ message: String)
-    func processTranscript(_ update: SpeechTranscriptUpdate, requireWakeWord: Bool, wakeWord: String) -> VoiceParseResult
+    func processTranscript(_ update: SpeechTranscriptUpdate, requireWakeWord: Bool, wakeWord: String, customPhrases: [String]) -> VoiceParseResult
     func markFeedback(status: VoiceRecognitionStatus, message: String)
 }
 
@@ -321,7 +371,7 @@ final class VoiceEngine: VoiceEngineProtocol {
         InstalledAppCatalog.shared.refreshIfNeeded()
         let displayWake = wakeWord.capitalized
         let feedback = requireWakeWord
-            ? "Listening… say \"\(displayWake), <command>\" (e.g. \"\(displayWake), open YouTube\")"
+            ? "Listening… say \"\(displayWake), <command>\" (e.g. \"\(displayWake), type hello\")"
             : "Listening across all apps & AirControl…"
         latestSnapshot = VoiceStatusSnapshot(
             isListening: true,
@@ -368,14 +418,16 @@ final class VoiceEngine: VoiceEngineProtocol {
     func processTranscript(
         _ update: SpeechTranscriptUpdate,
         requireWakeWord: Bool = true,
-        wakeWord: String = "nexus"
+        wakeWord: String = "nexus",
+        customPhrases: [String] = []
     ) -> VoiceParseResult {
         guard isActive else { return .noNewInput }
 
         let result = parser.consume(
             update: update,
             requireWakeWord: requireWakeWord,
-            wakeWord: wakeWord
+            wakeWord: wakeWord,
+            customPhrases: customPhrases
         )
 
         let displayWake = wakeWord.capitalized

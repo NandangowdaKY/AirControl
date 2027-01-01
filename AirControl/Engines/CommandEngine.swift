@@ -28,8 +28,6 @@ protocol CommandEngineProtocol: AnyObject {
     func resetCooldowns()
 }
 
-/// Central gatekeeper enforcing active state, confidence, allow-list,
-/// cross-channel conflict resolution (Voice vs. Gesture), cooldowns, and sensitive confirmations.
 @MainActor
 @Observable
 final class CommandEngine: CommandEngineProtocol {
@@ -60,14 +58,28 @@ final class CommandEngine: CommandEngineProtocol {
             guard let point = gesture.normalizedPosition else {
                 return .rejected(reason: "Missing pointer coordinates.")
             }
-            // Continuous pointer tracking stays smooth even during voice commands
             return .approved(ActionRequest(action: .movePointer(point), source: .gesture, timestamp: gesture.timestamp))
+        case .dragStart:
+            guard let point = gesture.normalizedPosition else {
+                return .rejected(reason: "Missing drag start coordinates.")
+            }
+            return .approved(ActionRequest(action: .dragStart(point), source: .gesture, timestamp: gesture.timestamp))
+        case .dragMove:
+            guard let point = gesture.normalizedPosition else {
+                return .rejected(reason: "Missing drag move coordinates.")
+            }
+            return .approved(ActionRequest(action: .dragMove(point), source: .gesture, timestamp: gesture.timestamp))
+        case .dragEnd:
+            guard let point = gesture.normalizedPosition else {
+                return .rejected(reason: "Missing drag end coordinates.")
+            }
+            return .approved(ActionRequest(action: .dragEnd(point), source: .gesture, timestamp: gesture.timestamp))
         case .pinchClick:
-            mappedAction = .leftClick
+            mappedAction = settings.indexPinchBinding.macAction
         case .doubleClick:
             mappedAction = .doubleClick
         case .rightClick:
-            mappedAction = .rightClick
+            mappedAction = settings.middlePinchBinding.macAction
         case .scrollUp:
             mappedAction = .scroll(deltaY: settings.scrollSpeed)
         case .scrollDown:
@@ -99,7 +111,18 @@ final class CommandEngine: CommandEngineProtocol {
         let normalized = trimmed.lowercased()
 
         let mappedAction: MacAction?
-        if normalized.hasPrefix("aircontrol section ") {
+        if normalized.hasPrefix("custom phrase ") {
+            let key = String(normalized.dropFirst("custom phrase ".count))
+            if let match = settings.customVoiceMappings.first(where: { $0.isEnabled && $0.normalizedPhrase == key }) {
+                mappedAction = match.resolvedAction
+            } else {
+                mappedAction = nil
+            }
+        } else if normalized.hasPrefix("type text ") {
+            let textToType = String(trimmed.dropFirst("type text ".count))
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            mappedAction = textToType.isEmpty ? nil : .typeText(textToType)
+        } else if normalized.hasPrefix("aircontrol section ") {
             let key = String(normalized.dropFirst("aircontrol section ".count))
             if let section = VoiceCommandParser.inAppSectionPhrases[key] {
                 mappedAction = .navigateAppSection(section)
@@ -152,6 +175,16 @@ final class CommandEngine: CommandEngineProtocol {
                 mappedAction = .pauseControl
             case "stop control", "stop listening", "stop aircontrol", "stop air control":
                 mappedAction = .stopControl
+            case "mission control", "show all windows":
+                mappedAction = .missionControl
+            case "play pause", "play music", "pause music", "resume music":
+                mappedAction = .playPauseMedia
+            case "new tab":
+                mappedAction = .newTab
+            case "zoom in":
+                mappedAction = .zoomIn
+            case "zoom out":
+                mappedAction = .zoomOut
             case "scroll down":
                 mappedAction = .lineScroll(lines: -Int(max((settings.scrollSpeed * 7.0).rounded(), 4)))
             case "scroll up":
@@ -227,7 +260,6 @@ final class CommandEngine: CommandEngineProtocol {
         timestamp: Date,
         settings: UserSettings
     ) -> CommandDecision {
-        // Safety/control/confirmation voice commands always bypass conflict windows & cooldown
         if action.bypassesConflictAndCooldown {
             approvedCount += 1
             return .approved(ActionRequest(action: action, source: source, requiresConfirmation: false, timestamp: timestamp))
@@ -236,7 +268,6 @@ final class CommandEngine: CommandEngineProtocol {
         let conflictWindowSeconds = Double(settings.conflictWindowMs) / 1000.0
         let cooldownSeconds = Double(settings.actionCooldownMs) / 1000.0
 
-        // Cross-channel conflict resolution when Voice + Gestures operate simultaneously
         switch settings.conflictPolicy {
         case .voicePriority:
             if source == .gesture,
@@ -260,7 +291,6 @@ final class CommandEngine: CommandEngineProtocol {
             }
         }
 
-        // Same-channel cooldown protection (prevents double-triggering)
         if source == .gesture,
            let lastGesture = lastGestureDiscreteTime,
            timestamp.timeIntervalSince(lastGesture) < cooldownSeconds {
