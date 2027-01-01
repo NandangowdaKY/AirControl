@@ -4,14 +4,18 @@ struct CommandCentreView: View {
     @Bindable var coordinator: AirControlCoordinator
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                headerBar
-                modeAndChannelsCard
-                conflictAndSafetyCard
-                quickActionsCard
+        GeometryReader { geo in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    headerBar
+                    modeAndChannelsCard
+                    conflictAndSafetyCard
+                    quickActionsCard
+                    liveExecutionFeedCard
+                }
+                .padding(24)
+                .frame(maxWidth: .infinity, minHeight: geo.size.height, alignment: .topLeading)
             }
-            .padding(24)
         }
         .navigationTitle("Command Centre")
     }
@@ -204,6 +208,75 @@ struct CommandCentreView: View {
         }
     }
 
+    private var liveExecutionFeedCard: some View {
+        GroupBox {
+            VStack(alignment: .leading, spacing: 8) {
+                if coordinator.history.isEmpty {
+                    VStack(spacing: 8) {
+                        Spacer(minLength: 10)
+                        Image(systemName: "terminal")
+                            .font(.title2)
+                            .foregroundStyle(.secondary)
+                        Text("Live Execution Feed Ready")
+                            .font(.subheadline.weight(.semibold))
+                        Text("Trigger any quick verification button above or use gesture/voice control to inspect real-time routing decisions.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer(minLength: 10)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    ForEach(coordinator.history.prefix(10)) { entry in
+                        HStack(spacing: 10) {
+                            Image(systemName: icon(for: entry.source))
+                                .foregroundStyle(color(for: entry.source))
+                                .frame(width: 18)
+
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(entry.summary)
+                                    .font(.subheadline.weight(.medium))
+                                    .lineLimit(1)
+                                Text(entry.source.rawValue)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+
+                            Spacer()
+
+                            Text(entry.outcome)
+                                .font(.caption)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(.quaternary.opacity(0.4), in: Capsule())
+
+                            Text(entry.timestamp, style: .time)
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.tertiary)
+                        }
+                        if entry.id != coordinator.history.prefix(10).last?.id {
+                            Divider()
+                        }
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
+            .padding(8)
+            .frame(maxWidth: .infinity, minHeight: 160, maxHeight: .infinity, alignment: .topLeading)
+        } label: {
+            HStack {
+                Label("Live Execution & Arbitration Feed", systemImage: "list.bullet.indent")
+                    .font(.headline)
+                Spacer()
+                if !coordinator.history.isEmpty {
+                    Text("\(coordinator.history.count) total")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+
     private func quickTestButton(_ title: String, icon: String, phrase: String) -> some View {
         Button {
             coordinator.triggerCommandCentreAction(phrase)
@@ -250,6 +323,22 @@ struct CommandCentreView: View {
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(.quaternary.opacity(0.25), in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    private func icon(for source: ActionSource) -> String {
+        switch source {
+        case .gesture: return "hand.raised.fill"
+        case .voice: return "waveform.and.mic"
+        case .system: return "gearshape.fill"
+        }
+    }
+
+    private func color(for source: ActionSource) -> Color {
+        switch source {
+        case .gesture: return .blue
+        case .voice: return .cyan
+        case .system: return .secondary
+        }
     }
 
     private var shortModeLabel: String {

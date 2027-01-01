@@ -7,14 +7,22 @@ struct VoiceControlView: View {
         coordinator.settings.requireWakeWord ? "\(coordinator.settings.wakeWord.capitalized), " : ""
     }
 
+    private var recentVoiceHistory: [CommandHistoryEntry] {
+        coordinator.history.filter { $0.source == .voice }
+    }
+
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                headerBar
-                liveListeningCard
-                allowListedCommandsCard
+        GeometryReader { geo in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    headerBar
+                    liveListeningCard
+                    allowListedCommandsCard
+                    recentVoiceActivityCard
+                }
+                .padding(24)
+                .frame(maxWidth: .infinity, minHeight: geo.size.height, alignment: .topLeading)
             }
-            .padding(24)
         }
         .navigationTitle("Voice Control")
     }
@@ -146,34 +154,30 @@ struct VoiceControlView: View {
 
                 Divider()
 
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack(spacing: 24) {
-                        Toggle("Require Wake Word (\"\(coordinator.settings.wakeWord.capitalized)\")", isOn: Binding(
-                            get: { coordinator.settings.requireWakeWord },
-                            set: { coordinator.settings.requireWakeWord = $0 }
-                        ))
-                        .toggleStyle(.switch)
+                HStack(spacing: 24) {
+                    Toggle("Require Wake Word (\"\(coordinator.settings.wakeWord.capitalized)\")", isOn: Binding(
+                        get: { coordinator.settings.requireWakeWord },
+                        set: { coordinator.settings.requireWakeWord = $0 }
+                    ))
+                    .toggleStyle(.switch)
 
-                        Toggle("Execute Matched Commands", isOn: Binding(
-                            get: { coordinator.settings.voiceControlEnabled },
-                            set: { coordinator.settings.voiceControlEnabled = $0 }
-                        ))
-                        .toggleStyle(.switch)
-                    }
+                    Toggle("Execute Matched Commands", isOn: Binding(
+                        get: { coordinator.settings.voiceControlEnabled },
+                        set: { coordinator.settings.voiceControlEnabled = $0 }
+                    ))
+                    .toggleStyle(.switch)
 
-                    HStack(spacing: 24) {
-                        Toggle("Sound Feedback", isOn: Binding(
-                            get: { coordinator.settings.voiceAudioFeedback },
-                            set: { coordinator.settings.voiceAudioFeedback = $0 }
-                        ))
-                        .toggleStyle(.switch)
+                    Toggle("Sound Feedback", isOn: Binding(
+                        get: { coordinator.settings.voiceAudioFeedback },
+                        set: { coordinator.settings.voiceAudioFeedback = $0 }
+                    ))
+                    .toggleStyle(.switch)
 
-                        Toggle("Prefer On-Device Speech", isOn: Binding(
-                            get: { coordinator.settings.preferOnDeviceSpeech },
-                            set: { coordinator.settings.preferOnDeviceSpeech = $0 }
-                        ))
-                        .toggleStyle(.switch)
-                    }
+                    Toggle("Prefer On-Device Speech", isOn: Binding(
+                        get: { coordinator.settings.preferOnDeviceSpeech },
+                        set: { coordinator.settings.preferOnDeviceSpeech = $0 }
+                    ))
+                    .toggleStyle(.switch)
                 }
             }
             .padding(8)
@@ -214,25 +218,93 @@ struct VoiceControlView: View {
                         "\"\(wakePrefix)scroll down\" / \"\(wakePrefix)scroll up\" / \"\(wakePrefix)click\" / \"\(wakePrefix)right click\"",
                         "\"\(wakePrefix)go back\" / \"\(wakePrefix)go forward\" / \"\(wakePrefix)press enter\" / \"\(wakePrefix)escape\"",
                         "\"\(wakePrefix)copy\" / \"\(wakePrefix)paste\" / \"\(wakePrefix)undo\" / \"\(wakePrefix)select all\"",
-                        "\"\(wakePrefix)close window\" / \"\(wakePrefix)close tab\" / \"\(wakePrefix)switch window\""
+                        "\"\(wakePrefix)new tab\" / \"\(wakePrefix)close tab\" / \"\(wakePrefix)mission control\" / \"\(wakePrefix)zoom in\""
                     ]
                 )
 
                 commandCategory(
-                    title: "Volume, Screenshots & Search",
+                    title: "Dictation, Media & System",
                     icon: "speaker.wave.2.fill",
                     phrases: [
-                        "\"\(wakePrefix)volume up\" / \"\(wakePrefix)volume down\" / \"\(wakePrefix)mute\" / \"\(wakePrefix)unmute\"",
-                        "\"\(wakePrefix)take screenshot\" (saves to Desktop)",
-                        "\"\(wakePrefix)search <topic>\" (pause briefly after speaking)"
+                        "\"\(wakePrefix)type <text>\" or \"\(wakePrefix)dictate <text>\" (hands-free typing)",
+                        "\"\(wakePrefix)play\" / \"\(wakePrefix)pause\" / \"\(wakePrefix)volume up\" / \"\(wakePrefix)volume down\" / \"\(wakePrefix)mute\"",
+                        "\"\(wakePrefix)take screenshot\" / \"\(wakePrefix)search <topic>\"",
+                        "\"\(wakePrefix)confirm\" / \"\(wakePrefix)cancel\" (for sensitive actions)"
                     ]
                 )
             }
             .padding(8)
         } label: {
-            Label("Supported Phase 3 Voice Commands", systemImage: "checklist")
-                .font(.headline)
+            HStack {
+                Label("Supported Voice Commands", systemImage: "checklist")
+                    .font(.headline)
+                Spacer()
+                if !coordinator.settings.customVoiceMappings.isEmpty {
+                    Text("+ \(coordinator.settings.customVoiceMappings.count) Custom Mapping(s)")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.cyan)
+                }
+            }
         }
+    }
+
+    private var recentVoiceActivityCard: some View {
+        GroupBox {
+            VStack(alignment: .leading, spacing: 8) {
+                if recentVoiceHistory.isEmpty {
+                    VStack(spacing: 8) {
+                        Spacer(minLength: 10)
+                        Image(systemName: "waveform")
+                            .font(.title2)
+                            .foregroundStyle(.secondary)
+                        Text("No voice commands recognised yet")
+                            .font(.subheadline.weight(.semibold))
+                        Text("Start listening and say \"\(wakePrefix)volume up\" or \"\(wakePrefix)open Safari\" to see your live voice log here.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer(minLength: 10)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    ForEach(recentVoiceHistory.prefix(8)) { entry in
+                        HStack(spacing: 10) {
+                            Image(systemName: "waveform.and.mic")
+                                .foregroundStyle(.cyan)
+                                .frame(width: 18)
+                            Text(entry.summary)
+                                .font(.body)
+                                .lineLimit(1)
+                            Spacer()
+                            Text(entry.outcome)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                            Text(entry.timestamp, style: .time)
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.tertiary)
+                        }
+                        if entry.id != recentVoiceHistory.prefix(8).last?.id {
+                            Divider()
+                        }
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
+            .padding(8)
+            .frame(maxWidth: .infinity, minHeight: 150, maxHeight: .infinity, alignment: .topLeading)
+        } label: {
+            HStack {
+                Label("Recent Voice Commands", systemImage: "clock.arrow.circlepath")
+                    .font(.headline)
+                Spacer()
+                if !recentVoiceHistory.isEmpty {
+                    Text("\(recentVoiceHistory.count) recognised")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
     private func commandCategory(title: String, icon: String, phrases: [String]) -> some View {
@@ -246,7 +318,7 @@ struct VoiceControlView: View {
             }
         }
         .padding(10)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(.quaternary.opacity(0.25), in: RoundedRectangle(cornerRadius: 8))
     }
 

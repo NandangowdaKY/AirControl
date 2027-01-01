@@ -4,15 +4,23 @@ struct DashboardView: View {
     @Bindable var coordinator: AirControlCoordinator
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                headerSection
-                statusControlCard
-                inputModeCard
-                permissionsOverviewCard
-                recentActivityCard
+        GeometryReader { geo in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    headerSection
+                    statusControlCard
+
+                    HStack(alignment: .top, spacing: 16) {
+                        inputModeCard
+                        sessionMetricsCard
+                    }
+
+                    permissionsOverviewCard
+                    recentActivityCard
+                }
+                .padding(24)
+                .frame(maxWidth: .infinity, minHeight: geo.size.height, alignment: .topLeading)
             }
-            .padding(24)
         }
         .navigationTitle("Dashboard")
         .onAppear {
@@ -25,7 +33,7 @@ struct DashboardView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("AirControl")
                     .font(.largeTitle.bold())
-                Text("Phase 1 Foundation Shell — Hands-free macOS control architecture")
+                Text("Hands-free macOS control via built-in webcam and microphone")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
@@ -131,10 +139,7 @@ struct DashboardView: View {
                 Picker("Active Input Mode", selection: Binding(
                     get: { coordinator.settings.activeMode },
                     set: { newMode in
-                        if coordinator.state.isRunningOrPaused {
-                            coordinator.stop()
-                        }
-                        coordinator.settings.activeMode = newMode
+                        Task { await coordinator.switchMode(to: newMode) }
                     }
                 )) {
                     ForEach(InputMode.allCases) { mode in
@@ -143,15 +148,52 @@ struct DashboardView: View {
                 }
                 .pickerStyle(.segmented)
 
-                Text("Changing input mode while active safely stops the session first.")
+                Text("Switch seamlessly between Gesture Only, Voice Only, or Combined mode at any time.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+
+                Spacer(minLength: 0)
             }
             .padding(8)
+            .frame(maxWidth: .infinity, minHeight: 86, alignment: .topLeading)
         } label: {
             Label("Input Mode", systemImage: "switch.2")
                 .font(.headline)
         }
+        .frame(maxWidth: .infinity)
+    }
+
+    private var sessionMetricsCard: some View {
+        GroupBox {
+            HStack(spacing: 12) {
+                metricBox(
+                    title: "Approved",
+                    value: "\(coordinator.approvedCommandCount)",
+                    color: .green
+                )
+                metricBox(
+                    title: "Conflicts",
+                    value: "\(coordinator.conflictSuppressedCount)",
+                    color: .orange
+                )
+                metricBox(
+                    title: "Wake Word",
+                    value: coordinator.settings.wakeWord.capitalized,
+                    color: .blue
+                )
+                metricBox(
+                    title: "Custom",
+                    value: "\(coordinator.settings.customVoiceMappings.count)",
+                    color: .cyan
+                )
+            }
+            .padding(8)
+            .frame(maxWidth: .infinity, minHeight: 86, alignment: .center)
+        } label: {
+            Label("Live Session Telemetry", systemImage: "chart.bar.fill")
+                .font(.headline)
+        }
+        .frame(maxWidth: .infinity)
     }
 
     private var permissionsOverviewCard: some View {
@@ -180,34 +222,76 @@ struct DashboardView: View {
 
     private var recentActivityCard: some View {
         GroupBox {
-            if coordinator.history.isEmpty {
-                Text("No session events yet. Click Start to test permission checks and state transitions.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(8)
-            } else {
-                VStack(alignment: .leading, spacing: 8) {
-                    ForEach(coordinator.history.prefix(5)) { entry in
-                        HStack {
+            VStack(alignment: .leading, spacing: 8) {
+                if coordinator.history.isEmpty {
+                    VStack(spacing: 8) {
+                        Spacer(minLength: 12)
+                        Image(systemName: "waveform.path.ecg")
+                            .font(.title2)
+                            .foregroundStyle(.secondary)
+                        Text("No session events yet")
+                            .font(.subheadline.weight(.semibold))
+                        Text("Click Start above or speak a command with \"\(coordinator.settings.wakeWord.capitalized)\" to see live events here.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer(minLength: 12)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    ForEach(coordinator.history.prefix(10)) { entry in
+                        HStack(spacing: 10) {
+                            Image(systemName: icon(for: entry.source))
+                                .foregroundStyle(color(for: entry.source))
+                                .frame(width: 18)
                             Text(entry.summary)
                                 .font(.body)
+                                .lineLimit(1)
                             Spacer()
                             Text(entry.outcome)
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
+                                .lineLimit(1)
                             Text(entry.timestamp, style: .time)
                                 .font(.caption.monospacedDigit())
                                 .foregroundStyle(.tertiary)
                         }
+                        if entry.id != coordinator.history.prefix(10).last?.id {
+                            Divider()
+                        }
                     }
+                    Spacer(minLength: 0)
                 }
-                .padding(8)
             }
+            .padding(8)
+            .frame(maxWidth: .infinity, minHeight: 160, maxHeight: .infinity, alignment: .topLeading)
         } label: {
-            Label("Recent System Events", systemImage: "list.bullet.rectangle")
-                .font(.headline)
+            HStack {
+                Label("Recent System Events", systemImage: "list.bullet.rectangle")
+                    .font(.headline)
+                Spacer()
+                if !coordinator.history.isEmpty {
+                    Text("\(coordinator.history.count) logged")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+
+    private func metricBox(title: String, value: String, color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Text(value)
+                .font(.headline.bold().monospacedDigit())
+                .foregroundStyle(color)
+                .lineLimit(1)
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.quaternary.opacity(0.25), in: RoundedRectangle(cornerRadius: 8))
     }
 
     private func indicatorPill(title: String, isActive: Bool, symbol: String) -> some View {
@@ -219,14 +303,29 @@ struct DashboardView: View {
         }
     }
 
+    private func icon(for source: ActionSource) -> String {
+        switch source {
+        case .gesture: return "hand.raised.fill"
+        case .voice: return "waveform.and.mic"
+        case .system: return "gearshape.fill"
+        }
+    }
+
+    private func color(for source: ActionSource) -> Color {
+        switch source {
+        case .gesture: return .blue
+        case .voice: return .cyan
+        case .system: return .secondary
+        }
+    }
+
     private var statusColor: Color {
         switch coordinator.state {
         case .idle: return .secondary
-        case .starting: return .orange
+        case .starting: return .blue
         case .active: return .green
-        case .paused: return .yellow
-        case .permissionNeeded: return .orange
-        case .error: return .red
+        case .paused: return .orange
+        case .permissionNeeded, .error: return .red
         }
     }
 }

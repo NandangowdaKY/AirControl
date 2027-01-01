@@ -33,6 +33,7 @@ final class UserSettings {
         static let indexPinchBinding = "aircontrol.indexPinchBinding"
         static let middlePinchBinding = "aircontrol.middlePinchBinding"
         static let customVoiceMappings = "aircontrol.customVoiceMappings"
+        static let hasCompletedOnboarding = "aircontrol.hasCompletedOnboarding"
     }
 
     private let defaults: UserDefaults
@@ -130,6 +131,10 @@ final class UserSettings {
     }
 
     // Phase 5 Customisation & Advanced Features
+    var hasCompletedOnboarding: Bool {
+        didSet { defaults.set(hasCompletedOnboarding, forKey: Keys.hasCompletedOnboarding) }
+    }
+
     var dragAndDropEnabled: Bool {
         didSet { defaults.set(dragAndDropEnabled, forKey: Keys.dragAndDropEnabled) }
     }
@@ -231,6 +236,7 @@ final class UserSettings {
 
         self.conflictWindowMs = defaults.object(forKey: Keys.conflictWindowMs) as? Int ?? 650
         self.dragAndDropEnabled = defaults.object(forKey: Keys.dragAndDropEnabled) as? Bool ?? true
+        self.hasCompletedOnboarding = defaults.object(forKey: Keys.hasCompletedOnboarding) as? Bool ?? false
     }
 
     func resetToDefaults() {
@@ -261,5 +267,6 @@ final class UserSettings {
         indexPinchBinding = .leftClick
         middlePinchBinding = .rightClick
         customVoiceMappings = []
+        hasCompletedOnboarding = false
     }
 }

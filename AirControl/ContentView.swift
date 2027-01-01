@@ -2,19 +2,26 @@ import SwiftUI
 
 struct ContentView: View {
     @Bindable var coordinator: AirControlCoordinator
+    @Binding var showingOnboarding: Bool
 
     var body: some View {
         NavigationSplitView {
-            List(selection: $coordinator.selectedSection) {
-                Section("AirControl") {
-                    ForEach(AppSection.allCases) { section in
-                        Label(section.rawValue, systemImage: section.symbolName)
-                            .tag(section)
+            VStack(spacing: 0) {
+                List(selection: $coordinator.selectedSection) {
+                    Section("AirControl") {
+                        ForEach(AppSection.allCases) { section in
+                            Label(section.rawValue, systemImage: section.symbolName)
+                                .tag(section)
+                        }
                     }
                 }
+                .listStyle(.sidebar)
+
+                Divider()
+
+                sidebarStatusFooter
             }
-            .listStyle(.sidebar)
-            .navigationSplitViewColumnWidth(min: 200, ideal: 220, max: 260)
+            .navigationSplitViewColumnWidth(min: 205, ideal: 225, max: 260)
         } detail: {
             VStack(spacing: 0) {
                 if let pending = coordinator.pendingConfirmation {
@@ -24,6 +31,55 @@ struct ContentView: View {
             }
         }
         .frame(minWidth: 980, minHeight: 660)
+        .sheet(isPresented: $showingOnboarding) {
+            OnboardingSheetView(coordinator: coordinator)
+        }
+        .onAppear {
+            let isTesting = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+            if !isTesting && !coordinator.settings.hasCompletedOnboarding {
+                showingOnboarding = true
+            }
+        }
+    }
+
+    private var sidebarStatusFooter: some View {
+        HStack(spacing: 8) {
+            Circle()
+                .fill(stateColor)
+                .frame(width: 9, height: 9)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(coordinator.state.label)
+                    .font(.caption.weight(.semibold))
+                Text(coordinator.settings.activeMode.rawValue)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer()
+            if coordinator.state == .active {
+                Button {
+                    coordinator.emergencyStop()
+                } label: {
+                    Image(systemName: "stop.circle.fill")
+                        .foregroundStyle(.red)
+                }
+                .buttonStyle(.plain)
+                .help("Emergency Stop (⌘⇧.)")
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(.quaternary.opacity(0.2))
+    }
+
+    private var stateColor: Color {
+        switch coordinator.state {
+        case .active: return .green
+        case .paused: return .orange
+        case .starting: return .blue
+        case .permissionNeeded, .error: return .red
+        case .idle: return .secondary
+        }
     }
 
     private func pendingConfirmationBanner(_ pending: PendingConfirmation) -> some View {
@@ -79,19 +135,13 @@ struct ContentView: View {
         case .settings:
             SettingsView(settings: coordinator.settings, permissions: coordinator.permissions)
         case .help:
-            PhasePlaceholderView(
-                section: .help,
-                targetPhase: "Phase 6 – Complete Application Interface",
-                plannedItems: [
-                    "Interactive onboarding & camera calibration guide",
-                    "macOS Privacy & Accessibility permission troubleshooting",
-                    "Keyboard shortcuts and emergency-stop reference"
-                ]
-            )
+            HelpView(coordinator: coordinator) {
+                showingOnboarding = true
+            }
         }
     }
 }
 
 #Preview {
-    ContentView(coordinator: AirControlCoordinator())
+    ContentView(coordinator: AirControlCoordinator(), showingOnboarding: .constant(false))
 }

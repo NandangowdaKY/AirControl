@@ -4,16 +4,23 @@ struct GestureControlView: View {
     @Bindable var coordinator: AirControlCoordinator
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                headerBar
-                cameraPreviewCard
-                HStack(alignment: .top, spacing: 16) {
-                    calibrationAndSensitivityCard
-                    gestureGuideCard
+        GeometryReader { geo in
+            let previewMaxHeight = max(380, min(520, geo.size.height * 0.48))
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    headerBar
+                    cameraPreviewCard(maxHeight: previewMaxHeight)
+
+                    HStack(alignment: .top, spacing: 16) {
+                        calibrationAndSensitivityCard
+                        gestureGuideCard
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 }
+                .padding(24)
+                .frame(maxWidth: .infinity, minHeight: geo.size.height, alignment: .topLeading)
             }
-            .padding(24)
         }
         .navigationTitle("Gesture Control")
         .onChange(of: coordinator.settings.calibrationPadding) { _, _ in coordinator.syncGestureSettings() }
@@ -23,6 +30,7 @@ struct GestureControlView: View {
         .onChange(of: coordinator.settings.gestureHoldDurationMs) { _, _ in coordinator.syncGestureSettings() }
         .onChange(of: coordinator.settings.scrollSpeed) { _, _ in coordinator.syncGestureSettings() }
         .onChange(of: coordinator.settings.mirrorCamera) { _, _ in coordinator.syncGestureSettings() }
+        .onChange(of: coordinator.settings.dragAndDropEnabled) { _, _ in coordinator.syncGestureSettings() }
     }
 
     private var headerBar: some View {
@@ -64,7 +72,7 @@ struct GestureControlView: View {
         }
     }
 
-    private var cameraPreviewCard: some View {
+    private func cameraPreviewCard(maxHeight: CGFloat) -> some View {
         GroupBox {
             VStack(spacing: 12) {
                 ZStack {
@@ -96,7 +104,6 @@ struct GestureControlView: View {
                         }
                     }
 
-                    // Live pose HUD badge
                     VStack {
                         HStack {
                             HStack(spacing: 6) {
@@ -113,18 +120,6 @@ struct GestureControlView: View {
                             Spacer()
 
                             if coordinator.isCameraActive {
-                                if let t = coordinator.latestHandPose.thumbTip,
-                                   let i = coordinator.latestHandPose.indexTip {
-                                    let d = hypot(t.x - i.x, t.y - i.y)
-                                    Text(String(format: "Pinch: %.3f / %.3f", d, coordinator.settings.pinchThreshold))
-                                        .font(.caption.monospacedDigit().weight(.semibold))
-                                        .padding(.horizontal, 10)
-                                        .padding(.vertical, 6)
-                                        .background(
-                                            (d < coordinator.settings.pinchThreshold ? Color.yellow.opacity(0.45) : Color.black.opacity(0.25)),
-                                            in: Capsule()
-                                        )
-                                }
                                 Text(String(format: "%.0f FPS", coordinator.trackingFPS))
                                     .font(.caption.monospacedDigit().weight(.semibold))
                                     .padding(.horizontal, 10)
@@ -136,8 +131,7 @@ struct GestureControlView: View {
                     }
                     .padding(12)
                 }
-                .aspectRatio(16.0 / 9.0, contentMode: .fit)
-                .frame(maxHeight: 380)
+                .frame(maxWidth: .infinity, minHeight: 320, maxHeight: maxHeight)
 
                 HStack(spacing: 20) {
                     Toggle("Move & Click Mac Cursor", isOn: Binding(
@@ -158,11 +152,18 @@ struct GestureControlView: View {
                     ))
                     .toggleStyle(.switch)
 
+                    Toggle("Drag & Drop", isOn: Binding(
+                        get: { coordinator.settings.dragAndDropEnabled },
+                        set: { coordinator.settings.dragAndDropEnabled = $0 }
+                    ))
+                    .toggleStyle(.switch)
+
                     Spacer()
 
                     Text("Last Action: \(coordinator.lastActionLabel)")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
             }
             .padding(8)
@@ -225,20 +226,40 @@ struct GestureControlView: View {
                         get: { coordinator.settings.gestureHoldDurationMs },
                         set: { coordinator.settings.gestureHoldDurationMs = $0 }
                     ),
-                    in: 60...450,
+                    in: 40...450,
                     step: 20
                 )
+
+                Divider()
+
+                HStack(spacing: 12) {
+                    telemetryChip(
+                        label: "Pose",
+                        value: coordinator.latestHandPose.poseState.rawValue
+                    )
+                    telemetryChip(
+                        label: "Thumb + Index",
+                        value: coordinator.settings.indexPinchBinding.rawValue
+                    )
+                    telemetryChip(
+                        label: "Thumb + Middle",
+                        value: coordinator.settings.middlePinchBinding.rawValue
+                    )
+                }
 
                 Text("Keep your index finger inside the cyan dashed box to reach every corner of your display comfortably.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+
+                Spacer(minLength: 0)
             }
             .padding(8)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         } label: {
             Label("Calibration & Sensitivity", systemImage: "scope")
                 .font(.headline)
         }
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
     private var gestureGuideCard: some View {
@@ -252,20 +273,26 @@ struct GestureControlView: View {
                 Divider()
                 gestureRow(
                     icon: "cursorarrow.click",
-                    title: "Left Click",
-                    detail: "Pinch thumb and index finger together briefly until the ring turns yellow."
+                    title: "Thumb + Index (\(coordinator.settings.indexPinchBinding.rawValue))",
+                    detail: "Pinch thumb and index finger briefly until the ring highlights yellow."
                 )
                 Divider()
                 gestureRow(
                     icon: "cursorarrow.click.2",
-                    title: "Right Click",
-                    detail: "Pinch thumb and middle finger together briefly until the ring turns purple."
+                    title: "Thumb + Middle (\(coordinator.settings.middlePinchBinding.rawValue))",
+                    detail: "Pinch thumb and middle finger briefly until the ring highlights purple."
+                )
+                Divider()
+                gestureRow(
+                    icon: "hand.draw.fill",
+                    title: "Pinch & Hold Drag",
+                    detail: "Hold thumb + index together and move to drag windows or files, then release."
                 )
                 Divider()
                 gestureRow(
                     icon: "arrow.up.and.down",
                     title: "Scroll Vertically",
-                    detail: "Hold index and middle fingers together upright (ring & little curled) and move up or down."
+                    detail: "Hold index and middle fingers upright (ring & little curled) and move up or down."
                 )
                 Divider()
                 gestureRow(
@@ -273,13 +300,30 @@ struct GestureControlView: View {
                     title: "Instant Safety Stop",
                     detail: "Press Cmd + Shift + . anytime to stop camera & cursor control immediately."
                 )
+                Spacer(minLength: 0)
             }
             .padding(8)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         } label: {
-            Label("Phase 2 Gesture Guide", systemImage: "hand.raised.fill")
+            Label("Gesture Guide", systemImage: "hand.raised.fill")
                 .font(.headline)
         }
-        .frame(maxWidth: 340)
+        .frame(maxWidth: 380, maxHeight: .infinity, alignment: .top)
+    }
+
+    private func telemetryChip(label: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+            Text(value)
+                .font(.caption.weight(.semibold))
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.quaternary.opacity(0.25), in: RoundedRectangle(cornerRadius: 8))
     }
 
     private func sliderRow(

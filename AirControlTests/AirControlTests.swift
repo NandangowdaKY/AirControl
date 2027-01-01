@@ -1112,3 +1112,55 @@ struct AirControlPhase5AdvancedTests {
         }
     }
 }
+
+
+@MainActor
+struct AirControlPhase6InterfaceTests {
+
+    private func makeIsolatedSettings() -> (UserSettings, UserDefaults, String) {
+        let suiteName = "com.nandan.AirControl.phase6Tests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        let settings = UserSettings(defaults: defaults)
+        return (settings, defaults, suiteName)
+    }
+
+    @Test("Onboarding completion state persists and resets cleanly")
+    func onboardingCompletionPersistence() {
+        let (settings, defaults, suiteName) = makeIsolatedSettings()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        #expect(settings.hasCompletedOnboarding == false)
+        settings.hasCompletedOnboarding = true
+
+        let reloaded = UserSettings(defaults: defaults)
+        #expect(reloaded.hasCompletedOnboarding == true)
+
+        reloaded.resetToDefaults()
+        #expect(reloaded.hasCompletedOnboarding == false)
+    }
+
+    @Test("HistorySourceFilter filters entries accurately by source and search query")
+    func historyFilteringLogic() {
+        let entries = [
+            CommandHistoryEntry(source: .voice, summary: "Open YouTube", outcome: "Executed"),
+            CommandHistoryEntry(source: .gesture, summary: "Left Click", outcome: "Executed"),
+            CommandHistoryEntry(source: .system, summary: "Started (Combined)", outcome: "Active")
+        ]
+
+        #expect(HistorySourceFilter.filter(entries: entries, source: .all, query: "").count == 3)
+        #expect(HistorySourceFilter.filter(entries: entries, source: .voice, query: "").count == 1)
+        #expect(HistorySourceFilter.filter(entries: entries, source: .gesture, query: "").count == 1)
+        #expect(HistorySourceFilter.filter(entries: entries, source: .all, query: "youtube").first?.summary == "Open YouTube")
+        #expect(HistorySourceFilter.filter(entries: entries, source: .gesture, query: "youtube").isEmpty)
+    }
+
+    @Test("HelpReferenceData provides searchable troubleshooting items and shortcuts")
+    func helpDiagnosticsReference() {
+        #expect(!HelpReferenceData.faqs.isEmpty)
+        #expect(!HelpReferenceData.shortcuts.isEmpty)
+        let nexusMatches = HelpReferenceData.filteredFAQs(query: "nexus")
+        #expect(!nexusMatches.isEmpty)
+        let emptyMatches = HelpReferenceData.filteredFAQs(query: "zzznonexistenttopic999")
+        #expect(emptyMatches.isEmpty)
+    }
+}
